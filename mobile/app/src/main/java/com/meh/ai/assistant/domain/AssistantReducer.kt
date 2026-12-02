@@ -8,7 +8,7 @@ class AssistantReducer {
     private var nextId = 1L
 
     fun reduce(state: AssistantUiState, event: AssistantEvent): AssistantUiState {
-        return when (event) {
+        val next = when (event) {
             is AssistantEvent.UpdateDraft -> updateDraft(state, event.text)
             is AssistantEvent.SendPrompt -> sendPrompt(state, event.text)
             AssistantEvent.CancelRun -> cancelRun(state)
@@ -18,9 +18,17 @@ class AssistantReducer {
             AssistantEvent.DismissApprovalDialog -> dismissApprovalDialog(state)
             AssistantEvent.ShowApprovalDialog -> showApprovalDialog(state)
             is AssistantEvent.SwitchMode -> switchMode(state, event.mode)
+            is AssistantEvent.UpdateLocalModel -> updateLocalModel(state, event.label)
+            is AssistantEvent.UpdateCloudModel -> state.copy(cloudModelLabel = event.label)
+            is AssistantEvent.UpdateApiKey -> updateApiKey(state, event.key)
+            AssistantEvent.StartChat -> startChat(state)
+            is AssistantEvent.OpenChat -> openChat(state, event.id)
+            is AssistantEvent.DeleteChat -> deleteChat(state, event.id)
             AssistantEvent.ConsumeError -> consumeError(state)
-            is AssistantEvent.FinishRun -> finishRun(state, event.answer)
+            is AssistantEvent.FinishRun -> finishRun(state, event.answer, event.sessionId)
         }
+        if (next === state) return state
+        return next.withActiveSaved()
     }
 
     private fun updateDraft(state: AssistantUiState, text: String): AssistantUiState {
@@ -155,19 +163,79 @@ class AssistantReducer {
                 state.copy(banner = AssistantBanner.MissingApiKey)
             }
 
-            InferenceMode.LOCAL -> if (state.hasLocalModel) {
-                state.copy(mode = mode, banner = null)
-            } else {
-                state.copy(banner = AssistantBanner.MissingLocalModel)
-            }
+            InferenceMode.LOCAL -> state.copy(mode = mode, banner = null)
         }
     }
 
-    private fun finishRun(state: AssistantUiState, answer: String): AssistantUiState {
-        if (state.runPhase != RunPhase.INFERRING) return state
-        return state.updateLatestTurn { turn ->
-            turn.copy(finalAnswer = answer, traceExpanded = false)
-        }.copy(runPhase = RunPhase.COMPLETED)
+    private fun updateLocalModel(state: AssistantUiState, label: String): AssistantUiState {
+        return state.copy(localModelLabel = label, hasLocalModel = label.isNotBlank())
+    }
+
+    private fun updateApiKey(state: AssistantUiState, key: String): AssistantUiState {
+        val hasKey = key.isNotBlank()
+        val droppedCloud = !hasKey && state.mode == InferenceMode.CLOUD
+        val banner = when {
+            hasKey && state.banner == AssistantBanner.MissingApiKey -> null
+            droppedCloud -> AssistantBanner.MissingApiKey
+            else -> state.banner
+        }
+        return state.copy(
+            apiKey = key,
+            hasApiKey = hasKey,
+            mode = if (droppedCloud) InferenceMode.LOCAL else state.mode,
+            banner = banner,
+        )
+    }
+
+    private fun startChat(state: AssistantUiState): AssistantUiState {
+        val current = state.toSession()
+        val alreadyFresh = current.items.isEmpty() &&
+            current.draft.isBlank() &&
+            current.pendingApproval == null &&
+            current.banner == null &&
+            current.runPhase.acceptsNewPrompt
+        if (alreadyFresh) return state
+        val saved = state.sessions.replaced(state.activeSessionId, current)
+        val created = ChatSession(id = newChatId())
+        return state.showing(created).copy(sessions = listOf(created) + saved)
+    }
+
+    private fun openChat(state: AssistantUiState, id: String): AssistantUiState {
+        if (id == state.activeSessionId) return state
+        val saved = state.sessions.replaced(state.activeSessionId, state.toSession())
+        val target = saved.find { it.id == id } ?: return state
+        return state.showing(target).copy(sessions = saved)
+    }
+
+    private fun deleteChat(state: AssistantUiState, id: String): AssistantUiState {
+        val saved = state.sessions.replaced(state.activeSessionId, state.toSession())
+        if (saved.none { it.id == id }) return state
+        if (saved.size == 1) {
+            val cleared = ChatSession(id = saved.single().id)
+            return state.showing(cleared).copy(sessions = listOf(cleared))
+        }
+        val remaining = saved.filter { it.id != id }
+        if (id != state.activeSessionId) return state.copy(sessions = remaining)
+        return state.showing(remaining.first()).copy(sessions = remaining)
+    }
+
+    private fun finishRun(state: AssistantUiState, answer: String, sessionId: String?): AssistantUiState {
+        val targetId = sessionId ?: state.activeSessionId
+        if (targetId == state.activeSessionId) {
+            if (state.runPhase != RunPhase.INFERRING) return state
+            return state.updateLatestTurn { turn ->
+                turn.copy(finalAnswer = answer, traceExpanded = false)
+            }.copy(runPhase = RunPhase.COMPLETED)
+        }
+        val sessions = state.sessions.map { session ->
+            if (session.id == targetId && session.runPhase == RunPhase.INFERRING) {
+                session.withAnswer(answer)
+            } else {
+                session
+            }
+        }
+        if (sessions == state.sessions) return state
+        return state.copy(sessions = sessions)
     }
 
     private fun consumeError(state: AssistantUiState): AssistantUiState {
@@ -176,6 +244,8 @@ class AssistantReducer {
     }
 
     private fun newId(): String = (nextId++).toString()
+
+    private fun newChatId(): String = "chat-${newId()}"
 
     private fun stoppedStep(index: Int) = ReActStep(
         index = index,
@@ -196,6 +266,57 @@ class AssistantReducer {
 
 private fun ReActStep.observed(text: String?, status: ObservationStatus): ReActStep {
     return copy(observation = text, observationStatus = status)
+}
+
+private fun AssistantUiState.toSession(): ChatSession {
+    return ChatSession(
+        id = activeSessionId,
+        title = chatTitle(items),
+        items = items,
+        draft = draft,
+        runPhase = runPhase,
+        pendingApproval = pendingApproval,
+        approvalDialogVisible = approvalDialogVisible,
+        banner = banner,
+        retryPrompt = retryPrompt,
+    )
+}
+
+private fun AssistantUiState.withActiveSaved(): AssistantUiState {
+    val snapshot = toSession()
+    val updated = if (sessions.any { it.id == activeSessionId }) {
+        sessions.replaced(activeSessionId, snapshot)
+    } else {
+        listOf(snapshot) + sessions
+    }
+    return if (updated == sessions) this else copy(sessions = updated)
+}
+
+private fun AssistantUiState.showing(session: ChatSession): AssistantUiState {
+    return copy(
+        activeSessionId = session.id,
+        items = session.items,
+        draft = session.draft,
+        runPhase = session.runPhase,
+        pendingApproval = session.pendingApproval,
+        approvalDialogVisible = session.approvalDialogVisible,
+        banner = session.banner,
+        retryPrompt = session.retryPrompt,
+    )
+}
+
+private fun List<ChatSession>.replaced(id: String, session: ChatSession): List<ChatSession> {
+    if (none { it.id == id }) return listOf(session) + this
+    return map { if (it.id == id) session else it }
+}
+
+private fun ChatSession.withAnswer(answer: String): ChatSession {
+    val index = items.indexOfLast { it is ChatItem.AgentTurn }
+    if (index < 0) return copy(runPhase = RunPhase.COMPLETED, title = chatTitle(items))
+    val updated = items.toMutableList()
+    val turn = updated[index] as ChatItem.AgentTurn
+    updated[index] = turn.copy(finalAnswer = answer, traceExpanded = false)
+    return copy(items = updated, runPhase = RunPhase.COMPLETED, title = chatTitle(updated))
 }
 
 private fun AssistantUiState.updateLatestTurn(

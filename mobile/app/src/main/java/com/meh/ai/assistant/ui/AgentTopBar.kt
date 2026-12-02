@@ -7,14 +7,16 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -22,6 +24,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -35,6 +39,7 @@ internal fun AgentTopBar(
     mode: InferenceMode,
     modeEnabled: Boolean,
     onMode: (InferenceMode) -> Unit,
+    onOpenMenu: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     Column(
@@ -43,116 +48,104 @@ internal fun AgentTopBar(
             .background(colors.background)
             .statusBarsPadding(),
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
+                .padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = agentName,
-                style = MaterialTheme.typography.headlineMedium,
-                color = colors.onBackground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (subtitle.isNotEmpty()) {
+            IconButton(onClick = onOpenMenu) {
+                Icon(
+                    imageVector = Icons.Outlined.Menu,
+                    contentDescription = "Чаты",
+                    tint = colors.onSurface,
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp),
+            ) {
                 Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (subtitleIsError) colors.error else colors.onSurfaceVariant,
+                    text = agentName,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.onBackground,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (subtitle.isNotEmpty()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (subtitleIsError) colors.error else colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
+            ModeToggle(mode = mode, enabled = modeEnabled, onMode = onMode)
         }
-        ModeSwitch(mode = mode, enabled = modeEnabled, onMode = onMode)
         HorizontalDivider(thickness = 1.dp, color = colors.outlineVariant)
     }
 }
 
 @Composable
-private fun ModeSwitch(
+private fun ModeToggle(
     mode: InferenceMode,
     enabled: Boolean,
     onMode: (InferenceMode) -> Unit,
 ) {
-    Column {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(44.dp)
-                .alpha(if (enabled) 1f else 0.45f)
-                .selectableGroup(),
-        ) {
-            ModeTab(
-                label = InferenceMode.LOCAL.label(),
-                selected = mode == InferenceMode.LOCAL,
-                enabled = enabled,
-                onClick = { onMode(InferenceMode.LOCAL) },
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight(),
-            )
-            ModeTab(
-                label = InferenceMode.CLOUD.label(),
-                selected = mode == InferenceMode.CLOUD,
-                enabled = enabled,
-                onClick = { onMode(InferenceMode.CLOUD) },
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight(),
-            )
-        }
-        if (!enabled) {
-            Text(
-                text = "Дождитесь завершения шага",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
-            )
-        }
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .alpha(if (enabled) 1f else 0.45f)
+            .clip(MehShapes.control)
+            .background(colors.surfaceContainer)
+            .padding(2.dp)
+            .selectableGroup(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ModeOption(
+            label = InferenceMode.LOCAL.label(),
+            selected = mode == InferenceMode.LOCAL,
+            enabled = enabled,
+            onClick = { onMode(InferenceMode.LOCAL) },
+        )
+        ModeOption(
+            label = InferenceMode.CLOUD.label(),
+            selected = mode == InferenceMode.CLOUD,
+            enabled = enabled,
+            onClick = { onMode(InferenceMode.CLOUD) },
+        )
     }
 }
 
 @Composable
-private fun ModeTab(
+private fun ModeOption(
     label: String,
     selected: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
-    val indicator by animateColorAsState(
-        targetValue = if (selected) colors.onSurface else colors.outlineVariant.copy(alpha = 0f),
+    val background by animateColorAsState(
+        targetValue = if (selected) colors.onSurface else Color.Transparent,
         animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-        label = "mode-indicator",
+        label = "mode-option",
     )
-    Column(
-        modifier = modifier.selectable(
-            selected = selected,
-            enabled = enabled,
-            role = Role.RadioButton,
-            onClick = onClick,
-        ),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Box(
-            modifier = Modifier.weight(1f),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                color = if (selected) colors.onSurface else colors.onSurfaceVariant,
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelLarge,
+        color = if (selected) colors.background else colors.onSurfaceVariant,
+        modifier = Modifier
+            .clip(MehShapes.control)
+            .background(background)
+            .selectable(
+                selected = selected,
+                enabled = enabled,
+                role = Role.RadioButton,
+                onClick = onClick,
             )
-        }
-        Box(
-            Modifier
-                .padding(start = 28.dp, end = 28.dp, bottom = 8.dp)
-                .fillMaxWidth()
-                .height(2.dp)
-                .background(indicator),
-        )
-    }
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+    )
 }

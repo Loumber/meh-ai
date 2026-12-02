@@ -25,7 +25,6 @@ enum class ObservationStatus {
 enum class AssistantBanner {
     RunStopped,
     MissingApiKey,
-    MissingLocalModel,
 }
 
 enum class TracePhase {
@@ -71,11 +70,34 @@ data class PendingApproval(
     val skillName: String? = null,
 )
 
+data class ChatSession(
+    val id: String,
+    val title: String = NewChatTitle,
+    val items: List<ChatItem> = emptyList(),
+    val draft: String = "",
+    val runPhase: RunPhase = RunPhase.IDLE,
+    val pendingApproval: PendingApproval? = null,
+    val approvalDialogVisible: Boolean = false,
+    val banner: AssistantBanner? = null,
+    val retryPrompt: String? = null,
+)
+
+const val NewChatTitle = "Новый чат"
+const val DefaultChatId = "chat-0"
+
+fun chatTitle(items: List<ChatItem>): String {
+    val text = items.filterIsInstance<ChatItem.UserMessage>().firstOrNull()?.text?.trim().orEmpty()
+    if (text.isEmpty()) return NewChatTitle
+    val singleLine = text.replace('\n', ' ')
+    return if (singleLine.length <= 40) singleLine else singleLine.take(40).trimEnd() + "…"
+}
+
 data class AssistantUiState(
     val agentName: String = "Meh AI",
     val mode: InferenceMode = InferenceMode.LOCAL,
     val localModelLabel: String = "",
     val cloudModelLabel: String = "",
+    val apiKey: String = "",
     val hasApiKey: Boolean = false,
     val hasLocalModel: Boolean = false,
     val cloudOffline: Boolean = false,
@@ -86,6 +108,8 @@ data class AssistantUiState(
     val draft: String = "",
     val banner: AssistantBanner? = null,
     val retryPrompt: String? = null,
+    val activeSessionId: String = DefaultChatId,
+    val sessions: List<ChatSession> = listOf(ChatSession(id = DefaultChatId)),
 ) {
     val modelLabel: String
         get() = when (mode) {
