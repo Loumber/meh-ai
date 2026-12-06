@@ -10,6 +10,12 @@ sealed interface AssistantEvent {
     data object DismissApprovalDialog : AssistantEvent
     data object ShowApprovalDialog : AssistantEvent
     data class SwitchMode(val mode: InferenceMode) : AssistantEvent
+    data class UpdateLocalModel(val label: String) : AssistantEvent
+    data class UpdateCloudModel(val label: String) : AssistantEvent
+    data class UpdateApiKey(val key: String) : AssistantEvent
+    data object StartChat : AssistantEvent
+    data class OpenChat(val id: String) : AssistantEvent
+    data class DeleteChat(val id: String) : AssistantEvent
     data object ConsumeError : AssistantEvent
-    data class FinishRun(val answer: String) : AssistantEvent
+    data class FinishRun(val answer: String, val sessionId: String? = null) : AssistantEvent
 }

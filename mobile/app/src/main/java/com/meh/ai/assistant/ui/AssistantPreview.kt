@@ -19,7 +19,6 @@ private fun AssistantEmptyPreview() {
         AssistantContent(
             state = AssistantUiState(localModelLabel = "Qwen2.5-3B-Q4_K_M.gguf", hasLocalModel = true),
             onEvent = {},
-            onOpenMemory = {},
         )
     }
 }
@@ -28,7 +27,7 @@ private fun AssistantEmptyPreview() {
 @Composable
 private fun AssistantInferringPreview() {
     MehAITheme {
-        AssistantContent(state = inferringSample(), onEvent = {}, onOpenMemory = {})
+        AssistantContent(state = inferringSample(), onEvent = {})
     }
 }
 
@@ -36,7 +35,7 @@ private fun AssistantInferringPreview() {
 @Composable
 private fun AssistantApprovalPreview() {
     MehAITheme {
-        AssistantContent(state = approvalSample(dialogVisible = false), onEvent = {}, onOpenMemory = {})
+        AssistantContent(state = approvalSample(dialogVisible = false), onEvent = {})
     }
 }
 
@@ -51,7 +50,7 @@ private fun AssistantApprovalPreview() {
 @Composable
 private fun AssistantApprovalLargeFontPreview() {
     MehAITheme {
-        AssistantContent(state = approvalSample(dialogVisible = true), onEvent = {}, onOpenMemory = {})
+        AssistantContent(state = approvalSample(dialogVisible = true), onEvent = {})
     }
 }
 

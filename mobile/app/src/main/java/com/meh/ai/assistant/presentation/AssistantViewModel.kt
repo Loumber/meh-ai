@@ -18,25 +18,36 @@ class AssistantViewModel @JvmOverloads constructor(
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(AssistantUiState())
     val uiState: StateFlow<AssistantUiState> = _uiState.asStateFlow()
-    private var mockJob: Job? = null
-    private var mockGeneration = 0
+    private val mockJobs = mutableMapOf<String, Job>()
 
     fun onEvent(event: AssistantEvent) {
-        if (event is AssistantEvent.CancelRun) mockGeneration++
+        when (event) {
+            AssistantEvent.CancelRun -> cancelMock(_uiState.value.activeSessionId)
+            is AssistantEvent.DeleteChat -> cancelMock(event.id)
+            else -> Unit
+        }
         _uiState.value = reducer.reduce(_uiState.value, event)
         if (event is AssistantEvent.SendPrompt && _uiState.value.runPhase == RunPhase.INFERRING) {
-            val generation = ++mockGeneration
-            mockJob?.cancel()
-            mockJob = viewModelScope.launch {
+            val sessionId = _uiState.value.activeSessionId
+            cancelMock(sessionId)
+            mockJobs[sessionId] = viewModelScope.launch {
                 delay(MOCK_THINKING_MS)
-                if (generation != mockGeneration) return@launch
-                _uiState.value = reducer.reduce(_uiState.value, AssistantEvent.FinishRun(MOCK_ANSWER))
+                _uiState.value = reducer.reduce(
+                    _uiState.value,
+                    AssistantEvent.FinishRun(MOCK_ANSWER, sessionId),
+                )
+                mockJobs.remove(sessionId)
             }
         }
     }
 
     override fun onCleared() {
-        mockJob?.cancel()
+        mockJobs.values.forEach { it.cancel() }
+        mockJobs.clear()
+    }
+
+    private fun cancelMock(sessionId: String) {
+        mockJobs.remove(sessionId)?.cancel()
     }
 
     private companion object {

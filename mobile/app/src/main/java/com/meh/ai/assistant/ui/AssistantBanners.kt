@@ -27,7 +27,7 @@ internal fun RunBanner(
     banner: AssistantBanner,
     retryPrompt: String?,
     onRetry: (String) -> Unit,
-    onOpenMemory: () -> Unit,
+    onOpenSettings: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -44,7 +44,7 @@ internal fun RunBanner(
             color = colors.onErrorContainer,
             modifier = Modifier.weight(1f),
         )
-        BannerAction(banner = banner, retryPrompt = retryPrompt, onRetry = onRetry, onOpenMemory = onOpenMemory)
+        BannerAction(banner = banner, retryPrompt = retryPrompt, onRetry = onRetry, onOpenSettings = onOpenSettings)
         IconButton(onClick = onDismiss) {
             Icon(
                 imageVector = Icons.Outlined.Close,
@@ -60,7 +60,7 @@ private fun BannerAction(
     banner: AssistantBanner,
     retryPrompt: String?,
     onRetry: (String) -> Unit,
-    onOpenMemory: () -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
     when (banner) {
         AssistantBanner.RunStopped -> {
@@ -71,11 +71,9 @@ private fun BannerAction(
             }
         }
 
-        AssistantBanner.MissingApiKey,
-        AssistantBanner.MissingLocalModel,
-        -> {
-            TextButton(onClick = onOpenMemory) {
-                Text("Открыть память", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge)
+        AssistantBanner.MissingApiKey -> {
+            TextButton(onClick = onOpenSettings) {
+                Text("Настройки", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge)
             }
         }
     }

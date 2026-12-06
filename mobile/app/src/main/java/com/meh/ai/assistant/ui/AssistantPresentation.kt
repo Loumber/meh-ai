@@ -26,7 +26,6 @@ internal fun AssistantUiState.headerSubtitle(): String = when {
 internal fun AssistantBanner.message(): String = when (this) {
     AssistantBanner.RunStopped -> "Остановлено"
     AssistantBanner.MissingApiKey -> "Сначала сохраните ключ OpenRouter"
-    AssistantBanner.MissingLocalModel -> "Выберите GGUF на вкладке Память"
 }
 
 internal fun TracePhase.label(): String = when (this) {
