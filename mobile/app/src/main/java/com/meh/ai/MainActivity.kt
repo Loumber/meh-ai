@@ -8,9 +8,12 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import com.meh.ai.assistant.ui.AssistantScreen
+import com.meh.ai.tools.di.ToolsContainer
+import com.meh.ai.tools.security.ui.ToolSecurityHost
 import com.meh.ai.ui.theme.MehAITheme
 import com.meh.ai.ui.theme.Night
 import com.meh.ai.ui.theme.Paper
@@ -35,8 +38,14 @@ class MainActivity : ComponentActivity() {
                     },
                 )
             }
+            val toolsContainer = remember { ToolsContainer(applicationContext) }
+
             MehAITheme(darkTheme = darkTheme) {
                 AssistantScreen(modifier = Modifier.fillMaxSize())
+                ToolSecurityHost(
+                    permissionChecker = toolsContainer.permissionChecker,
+                    confirmationBridge = toolsContainer.confirmationBridge
+                )
             }
         }
     }
