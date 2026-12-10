@@ -38,6 +38,7 @@ internal fun AgentTopBar(
     subtitleIsError: Boolean,
     mode: InferenceMode,
     modeEnabled: Boolean,
+    cloudEnabled: Boolean,
     onMode: (InferenceMode) -> Unit,
     onOpenMenu: () -> Unit,
 ) {
@@ -83,7 +84,12 @@ internal fun AgentTopBar(
                     )
                 }
             }
-            ModeToggle(mode = mode, enabled = modeEnabled, onMode = onMode)
+            ModeToggle(
+                mode = mode,
+                enabled = modeEnabled,
+                cloudEnabled = cloudEnabled,
+                onMode = onMode,
+            )
         }
         HorizontalDivider(thickness = 1.dp, color = colors.outlineVariant)
     }
@@ -93,6 +99,7 @@ internal fun AgentTopBar(
 private fun ModeToggle(
     mode: InferenceMode,
     enabled: Boolean,
+    cloudEnabled: Boolean,
     onMode: (InferenceMode) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -114,7 +121,8 @@ private fun ModeToggle(
         ModeOption(
             label = InferenceMode.CLOUD.label(),
             selected = mode == InferenceMode.CLOUD,
-            enabled = enabled,
+            enabled = enabled && cloudEnabled,
+            faded = enabled && !cloudEnabled,
             onClick = { onMode(InferenceMode.CLOUD) },
         )
     }
@@ -125,6 +133,7 @@ private fun ModeOption(
     label: String,
     selected: Boolean,
     enabled: Boolean,
+    faded: Boolean = false,
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -138,6 +147,7 @@ private fun ModeOption(
         style = MaterialTheme.typography.labelLarge,
         color = if (selected) colors.background else colors.onSurfaceVariant,
         modifier = Modifier
+            .alpha(if (faded) 0.45f else 1f)
             .clip(MehShapes.control)
             .background(background)
             .selectable(

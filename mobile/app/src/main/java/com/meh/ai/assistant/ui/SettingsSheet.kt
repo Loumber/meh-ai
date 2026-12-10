@@ -70,7 +70,7 @@ internal fun SettingsSheet(
                 color = colors.onSurface,
             )
             Text(
-                text = "История одна. Переключатель в шапке выбирает, какая модель ответит на следующее сообщение.",
+                text = "История одна. Переключатель в шапке выбирает, какая модель ответит на следующее сообщение. Без интернета Cloud на это время сам переходит на локальную.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp, bottom = 20.dp),

@@ -16,8 +16,12 @@ internal fun InferenceMode.label(): String = when (this) {
     InferenceMode.CLOUD -> "Cloud"
 }
 
+internal fun AssistantUiState.showsOffline(): Boolean {
+    return cloudOffline && (mode == InferenceMode.CLOUD || preferredMode == InferenceMode.CLOUD)
+}
+
 internal fun AssistantUiState.headerSubtitle(): String = when {
-    mode == InferenceMode.CLOUD && cloudOffline -> "нет сети"
+    showsOffline() -> "нет сети"
     mode == InferenceMode.CLOUD && cloudModelLabel.isBlank() -> "OpenRouter"
     mode == InferenceMode.CLOUD -> "OpenRouter · $cloudModelLabel"
     else -> localModelLabel
