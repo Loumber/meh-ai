@@ -6,6 +6,7 @@ import com.meh.ai.assistant.domain.AssistantEvent
 import com.meh.ai.assistant.domain.AssistantReducer
 import com.meh.ai.assistant.domain.AssistantUiState
 import com.meh.ai.assistant.domain.RunPhase
+import com.meh.ai.connectivity.domain.ConnectivityObserver
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -15,10 +16,24 @@ import kotlinx.coroutines.launch
 
 class AssistantViewModel @JvmOverloads constructor(
     private val reducer: AssistantReducer = AssistantReducer(),
+    connectivity: ConnectivityObserver? = null,
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(AssistantUiState())
     val uiState: StateFlow<AssistantUiState> = _uiState.asStateFlow()
     private val mockJobs = mutableMapOf<String, Job>()
+
+    init {
+        connectivity?.let { source ->
+            viewModelScope.launch {
+                source.observe().collect { link ->
+                    _uiState.value = reducer.reduce(
+                        _uiState.value,
+                        AssistantEvent.ConnectivityChanged(link),
+                    )
+                }
+            }
+        }
+    }
 
     fun onEvent(event: AssistantEvent) {
         when (event) {

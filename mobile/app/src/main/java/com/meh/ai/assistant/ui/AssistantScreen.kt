@@ -37,11 +37,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.meh.ai.assistant.domain.AssistantEvent
 import com.meh.ai.assistant.domain.AssistantUiState
 import com.meh.ai.assistant.domain.ChatItem
-import com.meh.ai.assistant.domain.InferenceMode
 import com.meh.ai.assistant.domain.RunPhase
 import com.meh.ai.assistant.domain.chatTitle
 import com.meh.ai.assistant.domain.modeSwitchEnabled
@@ -50,8 +48,8 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun AssistantScreen(
+    viewModel: AssistantViewModel,
     modifier: Modifier = Modifier,
-    viewModel: AssistantViewModel = viewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     AssistantContent(
@@ -124,9 +122,10 @@ internal fun AssistantContent(
             AgentTopBar(
                 agentName = if (chatHasMessages) chatTitle(state.items) else state.agentName,
                 subtitle = state.headerSubtitle(),
-                subtitleIsError = state.mode == InferenceMode.CLOUD && state.cloudOffline,
+                subtitleIsError = state.showsOffline(),
                 mode = state.mode,
                 modeEnabled = state.runPhase.modeSwitchEnabled,
+                cloudEnabled = !state.cloudOffline,
                 onMode = { onEvent(AssistantEvent.SwitchMode(it)) },
                 onOpenMenu = { scope.launch { drawerState.open() } },
             )
