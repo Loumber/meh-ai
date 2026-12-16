@@ -2,6 +2,9 @@ package com.meh.ai.assistant.presentation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mehmat.assistant.agent.AgentOrchestrator
+import com.mehmat.assistant.agent.FakeLlmService
+import com.mehmat.assistant.agent.FakeToolRegistry
 import com.meh.ai.assistant.domain.AssistantEvent
 import com.meh.ai.assistant.domain.AssistantReducer
 import com.meh.ai.assistant.domain.AssistantUiState
@@ -16,6 +19,13 @@ import kotlinx.coroutines.launch
 class AssistantViewModel @JvmOverloads constructor(
     private val reducer: AssistantReducer = AssistantReducer(),
 ) : ViewModel() {
+    // Kept with the assistant lifecycle so production LLM/tool adapters can be
+    // supplied here without coupling the UI reducer to the agent core.
+    private val reactLoop = AgentOrchestrator(
+        llmService = FakeLlmService(),
+        toolRegistry = FakeToolRegistry(),
+    )
+
     private val _uiState = MutableStateFlow(AssistantUiState())
     val uiState: StateFlow<AssistantUiState> = _uiState.asStateFlow()
     private val mockJobs = mutableMapOf<String, Job>()
