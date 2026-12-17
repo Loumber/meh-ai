@@ -26,3 +26,4 @@ rootProject.name = "Meh AI"
 include(":app")
 include(":tool-registry")
 include(":agent")
+include(":inference-api")
