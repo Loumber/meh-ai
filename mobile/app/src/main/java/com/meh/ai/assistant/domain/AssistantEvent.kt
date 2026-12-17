@@ -1,4 +1,5 @@
 package com.meh.ai.assistant.domain
+import com.meh.ai.connectivity.domain.InternetLink
 
 sealed interface AssistantEvent {
     data class UpdateDraft(val text: String) : AssistantEvent
@@ -10,6 +11,7 @@ sealed interface AssistantEvent {
     data object DismissApprovalDialog : AssistantEvent
     data object ShowApprovalDialog : AssistantEvent
     data class SwitchMode(val mode: InferenceMode) : AssistantEvent
+    data class ConnectivityChanged(val link: InternetLink) : AssistantEvent
     data class UpdateLocalModel(val label: String) : AssistantEvent
     data class UpdateCloudModel(val label: String) : AssistantEvent
     data class UpdateApiKey(val key: String) : AssistantEvent

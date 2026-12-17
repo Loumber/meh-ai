@@ -95,6 +95,7 @@ fun chatTitle(items: List<ChatItem>): String {
 data class AssistantUiState(
     val agentName: String = "Meh AI",
     val mode: InferenceMode = InferenceMode.LOCAL,
+    val preferredMode: InferenceMode = InferenceMode.LOCAL,
     val localModelLabel: String = "",
     val cloudModelLabel: String = "",
     val apiKey: String = "",

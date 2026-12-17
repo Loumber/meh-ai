@@ -1,9 +1,6 @@
 package com.meh.ai.assistant.domain
+import com.meh.ai.connectivity.domain.InternetLink
 
-/**
- * Применяет события экрана к состоянию.
- * Инференс, инструменты и сеть сюда не входят: редьюсер только меняет ленту и фазу.
- */
 class AssistantReducer {
     private var nextId = 1L
 
@@ -18,6 +15,7 @@ class AssistantReducer {
             AssistantEvent.DismissApprovalDialog -> dismissApprovalDialog(state)
             AssistantEvent.ShowApprovalDialog -> showApprovalDialog(state)
             is AssistantEvent.SwitchMode -> switchMode(state, event.mode)
+            is AssistantEvent.ConnectivityChanged -> connectivityChanged(state, event.link)
             is AssistantEvent.UpdateLocalModel -> updateLocalModel(state, event.label)
             is AssistantEvent.UpdateCloudModel -> state.copy(cloudModelLabel = event.label)
             is AssistantEvent.UpdateApiKey -> updateApiKey(state, event.key)
@@ -28,7 +26,7 @@ class AssistantReducer {
             is AssistantEvent.FinishRun -> finishRun(state, event.answer, event.sessionId)
         }
         if (next === state) return state
-        return next.withActiveSaved()
+        return applyRoute(next).withActiveSaved()
     }
 
     private fun updateDraft(state: AssistantUiState, text: String): AssistantUiState {
@@ -155,16 +153,32 @@ class AssistantReducer {
     }
 
     private fun switchMode(state: AssistantUiState, mode: InferenceMode): AssistantUiState {
-        if (!state.runPhase.modeSwitchEnabled || state.mode == mode) return state
+        if (!state.runPhase.modeSwitchEnabled || state.preferredMode == mode) return state
         return when (mode) {
             InferenceMode.CLOUD -> if (state.hasApiKey) {
-                state.copy(mode = mode, banner = null)
+                state.copy(preferredMode = mode, banner = null)
             } else {
                 state.copy(banner = AssistantBanner.MissingApiKey)
             }
 
-            InferenceMode.LOCAL -> state.copy(mode = mode, banner = null)
+            InferenceMode.LOCAL -> state.copy(preferredMode = mode, banner = null)
         }
+    }
+
+    private fun connectivityChanged(state: AssistantUiState, link: InternetLink): AssistantUiState {
+        val offline = link == InternetLink.Unavailable
+        if (state.cloudOffline == offline) return state
+        return state.copy(cloudOffline = offline)
+    }
+
+    private fun applyRoute(state: AssistantUiState): AssistantUiState {
+        if (!state.runPhase.modeSwitchEnabled) return state
+        val resolved = InferenceRoute.effective(
+            preferred = state.preferredMode,
+            offline = state.cloudOffline,
+            cloudAllowed = state.hasApiKey,
+        )
+        return if (resolved == state.mode) state else state.copy(mode = resolved)
     }
 
     private fun updateLocalModel(state: AssistantUiState, label: String): AssistantUiState {
@@ -173,7 +187,8 @@ class AssistantReducer {
 
     private fun updateApiKey(state: AssistantUiState, key: String): AssistantUiState {
         val hasKey = key.isNotBlank()
-        val droppedCloud = !hasKey && state.mode == InferenceMode.CLOUD
+        val droppedCloud = !hasKey &&
+            (state.mode == InferenceMode.CLOUD || state.preferredMode == InferenceMode.CLOUD)
         val banner = when {
             hasKey && state.banner == AssistantBanner.MissingApiKey -> null
             droppedCloud -> AssistantBanner.MissingApiKey
@@ -182,6 +197,7 @@ class AssistantReducer {
         return state.copy(
             apiKey = key,
             hasApiKey = hasKey,
+            preferredMode = if (droppedCloud) InferenceMode.LOCAL else state.preferredMode,
             mode = if (droppedCloud) InferenceMode.LOCAL else state.mode,
             banner = banner,
         )
