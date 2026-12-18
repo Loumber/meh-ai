@@ -56,7 +56,7 @@ internal fun MessageList(
     if (items.isEmpty()) {
         Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(
-                text = "Опишите задачу. Meh AI покажет шаги, прежде чем ответить.",
+                text = "Напишите сообщение. История одна — модель выбирается переключателем сверху.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -166,8 +166,12 @@ private fun AgentBubble(
     runPhase: RunPhase,
     onToggleTrace: () -> Unit,
 ) {
-    val showTrace = turn.showsTrace(isLatest, runPhase)
-    if (turn.finalAnswer.isNullOrBlank() && !showTrace) return
+    val thinking = isLatest &&
+        runPhase == RunPhase.INFERRING &&
+        turn.steps.isEmpty() &&
+        turn.finalAnswer.isNullOrBlank()
+    val showTrace = turn.steps.isNotEmpty() && turn.showsTrace(isLatest, runPhase)
+    if (turn.finalAnswer.isNullOrBlank() && !showTrace && !thinking) return
     val phase = turn.tracePhase(isLatest, runPhase)
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -179,8 +183,24 @@ private fun AgentBubble(
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurface,
             )
+            turn.modeCaption()?.let { caption ->
+                Text(
+                    text = caption,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
-        if (showTrace) {
+        if (thinking) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "Думает",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                InferenceCaret()
+            }
+        } else if (showTrace) {
             ReActTrace(
                 turn = turn,
                 phaseLabel = phase.label(),

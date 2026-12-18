@@ -2,10 +2,14 @@ package com.meh.ai.assistant.presentation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mehmat.assistant.agent.AgentOrchestrator
+import com.mehmat.assistant.agent.FakeLlmService
+import com.mehmat.assistant.agent.FakeToolRegistry
 import com.meh.ai.assistant.domain.AssistantEvent
 import com.meh.ai.assistant.domain.AssistantReducer
 import com.meh.ai.assistant.domain.AssistantUiState
 import com.meh.ai.assistant.domain.RunPhase
+import com.meh.ai.connectivity.domain.ConnectivityObserver
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -15,28 +19,60 @@ import kotlinx.coroutines.launch
 
 class AssistantViewModel @JvmOverloads constructor(
     private val reducer: AssistantReducer = AssistantReducer(),
+    connectivity: ConnectivityObserver? = null,
 ) : ViewModel() {
+    // Kept with the assistant lifecycle so production LLM/tool adapters can be
+    // supplied here without coupling the UI reducer to the agent core.
+    private val reactLoop = AgentOrchestrator(
+        llmService = FakeLlmService(),
+        toolRegistry = FakeToolRegistry(),
+    )
+
     private val _uiState = MutableStateFlow(AssistantUiState())
     val uiState: StateFlow<AssistantUiState> = _uiState.asStateFlow()
-    private var mockJob: Job? = null
-    private var mockGeneration = 0
+    private val mockJobs = mutableMapOf<String, Job>()
+
+    init {
+        connectivity?.let { source ->
+            viewModelScope.launch {
+                source.observe().collect { link ->
+                    _uiState.value = reducer.reduce(
+                        _uiState.value,
+                        AssistantEvent.ConnectivityChanged(link),
+                    )
+                }
+            }
+        }
+    }
 
     fun onEvent(event: AssistantEvent) {
-        if (event is AssistantEvent.CancelRun) mockGeneration++
+        when (event) {
+            AssistantEvent.CancelRun -> cancelMock(_uiState.value.activeSessionId)
+            is AssistantEvent.DeleteChat -> cancelMock(event.id)
+            else -> Unit
+        }
         _uiState.value = reducer.reduce(_uiState.value, event)
         if (event is AssistantEvent.SendPrompt && _uiState.value.runPhase == RunPhase.INFERRING) {
-            val generation = ++mockGeneration
-            mockJob?.cancel()
-            mockJob = viewModelScope.launch {
+            val sessionId = _uiState.value.activeSessionId
+            cancelMock(sessionId)
+            mockJobs[sessionId] = viewModelScope.launch {
                 delay(MOCK_THINKING_MS)
-                if (generation != mockGeneration) return@launch
-                _uiState.value = reducer.reduce(_uiState.value, AssistantEvent.FinishRun(MOCK_ANSWER))
+                _uiState.value = reducer.reduce(
+                    _uiState.value,
+                    AssistantEvent.FinishRun(MOCK_ANSWER, sessionId),
+                )
+                mockJobs.remove(sessionId)
             }
         }
     }
 
     override fun onCleared() {
-        mockJob?.cancel()
+        mockJobs.values.forEach { it.cancel() }
+        mockJobs.clear()
+    }
+
+    private fun cancelMock(sessionId: String) {
+        mockJobs.remove(sessionId)?.cancel()
     }
 
     private companion object {
