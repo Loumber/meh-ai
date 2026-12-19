@@ -76,17 +76,17 @@ class GuardEngine(
      * @return ToolResult. Если сработал таймаут, возвращает ошибку TIMEOUT.
      */
     suspend fun executeWithTimeout(
-        action: suspend () -> ToolResult
-    ): ToolResult {
+        action: suspend () -> AgentToolResult
+    ): AgentToolResult {
         val result = withTimeoutOrNull(toolTimeoutMs) {
             action()
         }
 
-        return result ?: ToolResult(
-            status = "ERROR",
-            output = "Инструмент не ответил за $toolTimeoutMs мс.",
-            errorCode = "TIMEOUT",
-            executionTimeMs = toolTimeoutMs
+        return result ?: AgentToolResult.Failure(
+            callId = "",
+            toolName = "",
+            code = AgentToolResult.ErrorCode.EXECUTION_TIMEOUT,
+            message = "Инструмент слишком долго выполняется."
         )
     }
 

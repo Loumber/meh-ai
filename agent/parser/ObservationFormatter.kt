@@ -1,7 +1,7 @@
 package com.mehmat.assistant.agent.parser
 
+import com.mehmat.assistant.agent.AgentToolResult
 import com.mehmat.assistant.agent.models.ObservationPayload
-import com.mehmat.assistant.agent.models.ToolResult
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -18,13 +18,12 @@ class ObservationFormatter {
     /**
      * Главный метод: принимает ToolResult, возвращает String (JSON).
      */
-    fun format(toolResult: ToolResult): String {
-        return if (toolResult.status == "SUCCESS") {
-            formatSuccess(toolResult.output ?: "")
-        } else {
-            formatError(
-                errorCode = toolResult.errorCode ?: "INTERNAL_ERROR",
-                message = toolResult.output ?: "Неизвестная ошибка"
+    fun format(toolResult: AgentToolResult): String {
+        return when (toolResult) {
+            is AgentToolResult.Success -> formatSuccess(toolResult.payload.toString())
+            is AgentToolResult.Failure -> formatError(
+                errorCode = toolResult.code.name,
+                message = toolResult.message,
             )
         }
     }
@@ -42,14 +41,19 @@ class ObservationFormatter {
         val hint = when (errorCode) {
             "INVALID_ARGUMENT" ->
                 "Проверь схему инструмента. Возможно, ты забыл обязательное поле или передал неверный тип данных."
+
             "TOOL_NOT_FOUND" ->
                 "Такого инструмента не существует. Используй только инструменты из списка доступных."
+
             "PERMISSION_DENIED" ->
                 "Нет прав на выполнение действия. Попроси пользователя выдать разрешения или используй другой инструмент."
+
             "USER_REJECTED" ->
                 "Пользователь отклонил действие. Не пытайся выполнить его снова. Предложи альтернативу."
+
             "TIMEOUT" ->
                 "Инструмент завис и не ответил вовремя. Попробуй использовать другой подход."
+
             else ->
                 "Внутренняя ошибка. Попробуй переформулировать действие."
         }

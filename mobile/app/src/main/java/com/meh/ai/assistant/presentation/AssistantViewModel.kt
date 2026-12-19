@@ -2,7 +2,6 @@ package com.meh.ai.assistant.presentation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.mehmat.assistant.agent.AgentOrchestrator
 import com.mehmat.assistant.agent.FakeLlmService
 import com.mehmat.assistant.agent.FakeToolRegistry
 import com.meh.ai.assistant.domain.AssistantEvent
@@ -10,6 +9,8 @@ import com.meh.ai.assistant.domain.AssistantReducer
 import com.meh.ai.assistant.domain.AssistantUiState
 import com.meh.ai.assistant.domain.RunPhase
 import com.meh.ai.connectivity.domain.ConnectivityObserver
+import com.mehmat.assistant.agent.AgentOrchestrator
+import com.mehmat.assistant.agent.AgentToolRegistry
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,12 +21,13 @@ import kotlinx.coroutines.launch
 class AssistantViewModel @JvmOverloads constructor(
     private val reducer: AssistantReducer = AssistantReducer(),
     connectivity: ConnectivityObserver? = null,
+    toolRegistry: AgentToolRegistry = FakeToolRegistry(),
 ) : ViewModel() {
     // Kept with the assistant lifecycle so production LLM/tool adapters can be
     // supplied here without coupling the UI reducer to the agent core.
     private val reactLoop = AgentOrchestrator(
         llmService = FakeLlmService(),
-        toolRegistry = FakeToolRegistry(),
+        toolRegistry = toolRegistry,
     )
 
     private val _uiState = MutableStateFlow(AssistantUiState())
@@ -56,10 +58,10 @@ class AssistantViewModel @JvmOverloads constructor(
             val sessionId = _uiState.value.activeSessionId
             cancelMock(sessionId)
             mockJobs[sessionId] = viewModelScope.launch {
-                delay(MOCK_THINKING_MS)
+                val answer = reactLoop.runAgent(userGoal = event.text)
                 _uiState.value = reducer.reduce(
                     _uiState.value,
-                    AssistantEvent.FinishRun(MOCK_ANSWER, sessionId),
+                    AssistantEvent.FinishRun(answer, sessionId),
                 )
                 mockJobs.remove(sessionId)
             }

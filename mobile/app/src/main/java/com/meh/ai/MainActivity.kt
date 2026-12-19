@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.meh.ai.assistant.data.ToolRegistryAdapter
 import com.meh.ai.assistant.presentation.AssistantViewModel
 import com.meh.ai.assistant.ui.AssistantScreen
 import com.meh.ai.connectivity.data.NetworkCallbackConnectivityObserver
@@ -28,12 +29,15 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val appContext = applicationContext
         setContent {
+            val toolsContainer = remember { ToolsContainer(appContext) }
+
             val viewModel: AssistantViewModel = viewModel(
                 factory = remember {
                     viewModelFactory {
                         initializer {
                             AssistantViewModel(
                                 connectivity = NetworkCallbackConnectivityObserver(appContext),
+                                toolRegistry = ToolRegistryAdapter(toolsContainer.toolRegistry)
                             )
                         }
                     }
@@ -55,7 +59,6 @@ class MainActivity : ComponentActivity() {
                     },
                 )
             }
-            val toolsContainer = remember { ToolsContainer(applicationContext) }
 
             MehAITheme(darkTheme = darkTheme) {
                 AssistantScreen(
