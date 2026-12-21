@@ -1,10 +1,13 @@
 package com.mehmat.assistant.agent
 
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 
 // 1. МОДЕЛИ ДАННЫХ (Контракты)
 
@@ -31,17 +34,21 @@ data class ToolResult(
     val executionTimeMs: Long = 0
 )
 
+fun interface AgentLlmService {
+    suspend fun generateNextStep(history: List<AgentStep>, userGoal: String): String
+}
+
+fun interface AgentToolRegistry {
+    suspend fun execute(action: String?, actionInput: JsonElement?): ToolResult
+}
+
 // 2. ФОРМАТТЕР OBSERVATION (Твоя логика упаковки)
 
 class ObservationFormatter {
-    private val json = Json { encodeDefaults = false }
-
     fun formatToolResult(result: ToolResult): String {
         return if (result.status == "SUCCESS") {
-            // Успех: просто отдаем данные
             """{"status":"SUCCESS","data":"${result.output ?: ""}"}"""
         } else {
-            // Ошибка: подбираем подсказку (hint) для нейросети
             val hint = when (result.errorCode) {
                 "INVALID_ARGUMENT" -> "Проверь схему инструмента и передай корректные аргументы."
                 "USER_REJECTED" -> "Не пытайся выполнить это действие снова. Предложи пользователю альтернативу."
@@ -57,69 +64,95 @@ class ObservationFormatter {
 // 3. ОРКЕСТРАТОР ЦИКЛА (Agent Core)
 
 class AgentOrchestrator(
-    private val llmService: FakeLlmService,
-    private val toolRegistry: FakeToolRegistry,
+    private val llmService: AgentLlmService,
+    private val toolRegistry: AgentToolRegistry,
     private val formatter: ObservationFormatter = ObservationFormatter()
 ) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    private val prettyJson = Json { prettyPrint = true }
 
     // GUARD: Жесткий лимит итераций (защита от бесконечного цикла)
     private val maxIterations = 6
 
-    suspend fun runAgent(userGoal: String) {
+    fun runAgent(userGoal: String): Flow<AgentRunEvent> = flow {
         val history = mutableListOf<AgentStep>()
         var iterations = 0
 
-        println("🚀 [AGENT START] Цель: $userGoal\n")
-
         while (iterations < maxIterations) {
             iterations++
-            println("--- Итерация $iterations ---")
 
-            // 1. Получаем ответ от LLM (в реальности тут вызов InferenceSelector)
             val rawJsonResponse = llmService.generateNextStep(history, userGoal)
-            println("📥 [LLM RAW]: $rawJsonResponse")
-
-            // 2. Десериализация (Parser)
             val currentStep = try {
                 json.decodeFromString<AgentStep>(rawJsonResponse)
             } catch (e: Exception) {
-                println("❌ [PARSER ERROR] Модель вернула невалидный JSON: ${e.message}")
-                // GUARD: Если JSON битый, можно сделать ретрай, но для скелета просто прерываем
-                break
+                emit(AgentRunEvent.Failed("Модель вернула невалидный JSON: ${e.message}"))
+                return@flow
             }
 
-            // 3. GUARD: Проверка на финальный ответ (Успешное завершение)
-            if (currentStep.finalAnswer != null) {
-                println("✅ [AGENT FINISH] Финальный ответ: ${currentStep.finalAnswer}")
-                break
+            if (!currentStep.finalAnswer.isNullOrBlank()) {
+                if (currentStep.thought.isNotBlank()) {
+                    emit(
+                        AgentRunEvent.Step(
+                            AgentTraceStep(
+                                index = iterations,
+                                thought = currentStep.thought,
+                                action = null,
+                                actionInput = null,
+                                observation = null,
+                                observationStatus = AgentObservationStatus.Success,
+                            ),
+                        ),
+                    )
+                }
+                emit(AgentRunEvent.Completed(currentStep.finalAnswer))
+                return@flow
             }
 
-            // 4. GUARD: Детектор зацикливания (Loop Detection)
+            if (currentStep.action.isNullOrBlank()) {
+                emit(AgentRunEvent.Failed("Модель не вернула действие и финальный ответ."))
+                return@flow
+            }
+
             if (isLoopDetected(history, currentStep)) {
-                println("🛑 [GUARD ALERT] Обнаружено зацикливание! Модель повторяет действие дважды.")
-                println("🔄 Передача лога в модуль Self-Reflection...")
-                break
+                emit(
+                    AgentRunEvent.Failed(
+                        "Обнаружено зацикливание: модель повторяет действие '${currentStep.action}' с теми же аргументами.",
+                    ),
+                )
+                return@flow
             }
 
-            // 5. Вызов инструмента (ToolRegistry)
-            println("🔧 [TOOL EXECUTE] Вызов: ${currentStep.action}")
+            emit(
+                AgentRunEvent.Step(
+                    currentStep.toTraceStep(
+                        index = iterations,
+                        observation = null,
+                        status = AgentObservationStatus.Pending,
+                    ),
+                ),
+            )
+
             val toolResult = toolRegistry.execute(currentStep.action, currentStep.actionInput)
-            println("📦 [TOOL RESULT] Status: ${toolResult.status}, Output: ${toolResult.output}, Error: ${toolResult.errorCode}")
-
-            // 6. Формирование Observation и добавление в историю
             val observationJson = formatter.formatToolResult(toolResult)
-            println("👁️ [OBSERVATION]: $observationJson\n")
+            val status = if (toolResult.status == "SUCCESS") {
+                AgentObservationStatus.Success
+            } else {
+                AgentObservationStatus.Error
+            }
+            emit(
+                AgentRunEvent.Step(
+                    currentStep.toTraceStep(
+                        index = iterations,
+                        observation = observationJson,
+                        status = status,
+                    ),
+                ),
+            )
 
-            val stepWithObservation = currentStep.copy(observation = observationJson)
-            history.add(stepWithObservation)
-
-            delay(500) // Имитация задержки сети/инференса
+            history.add(currentStep.copy(observation = observationJson))
         }
 
-        if (iterations >= maxIterations) {
-            println("🛑 [GUARD ALERT] Достигнут лимит итераций ($maxIterations). Аварийная остановка.")
-        }
+        emit(AgentRunEvent.Failed("Достигнут лимит итераций ($maxIterations)."))
     }
 
     /**
@@ -131,44 +164,67 @@ class AgentOrchestrator(
         val lastStep = history.last()
 
         return lastStep.action == currentStep.action &&
-                lastStep.actionInput == currentStep.actionInput
+            lastStep.actionInput == currentStep.actionInput
+    }
+
+    private fun AgentStep.toTraceStep(
+        index: Int,
+        observation: String?,
+        status: AgentObservationStatus,
+    ): AgentTraceStep {
+        return AgentTraceStep(
+            index = index,
+            thought = thought,
+            action = action,
+            actionInput = formatActionInput(actionInput),
+            observation = observation,
+            observationStatus = status,
+        )
+    }
+
+    private fun formatActionInput(actionInput: JsonElement?): String? {
+        if (actionInput == null || actionInput is JsonNull) return null
+        return prettyJson.encodeToString(JsonElement.serializer(), actionInput)
     }
 }
 
 // 4. ЗАГЛУШКИ (Stubs) ДЛЯ ТЕСТИРОВАНИЯ ЦИКЛА
 
-class FakeLlmService {
-    private var callCount = 0
+class FakeLlmService : AgentLlmService {
+    private val json = Json { encodeDefaults = true }
 
-    suspend fun generateNextStep(history: List<AgentStep>, userGoal: String): String {
-        callCount++
-        return when (callCount) {
-            // Шаг 1: Модель просит заряд батареи
-            1 -> """
-                {"thought": "Мне нужно узнать заряд батареи.", "action": "get_battery", "action_input": {}, "final_answer": null}
-            """.trimIndent()
-
-            // Шаг 2: Модель просит отправить SMS (допустим, нет прав)
-            2 -> """
-                {"thought": "Теперь надо отправить SMS.", "action": "send_sms", "action_input": {"text": "Привет"}, "final_answer": null}
-            """.trimIndent()
-
-            // Шаг 3: МОДЕЛЬ ЗАЦИКЛИВАЕТСЯ (повторяет то же самое SMS и те же аргументы)
-            3 -> """
-                {"thought": "Почему не отправилось? Попробую еще раз.", "action": "send_sms", "action_input": {"text": "Привет"}, "final_answer": null}
-            """.trimIndent()
-
-            // Шаг 4: (Если бы не сработал Guard) Модель дает финальный ответ
-            else -> """
-                {"thought": "Задача выполнена.", "action": null, "action_input": null, "final_answer": "Я узнал заряд и попытался отправить SMS, но не вышло."}
+    override suspend fun generateNextStep(history: List<AgentStep>, userGoal: String): String {
+        if (history.isEmpty()) {
+            return """
+                {"thought": "Чтобы ответить на вопрос, сначала узнаю заряд батареи.", "action": "get_battery", "action_input": {}, "final_answer": null}
             """.trimIndent()
         }
+
+        val observation = history.last().observation.orEmpty()
+        val answer = "По запросу «${userGoal.trim()}» заряд батареи: ${batteryLevel(observation)}."
+        return json.encodeToString(
+            AgentStep.serializer(),
+            AgentStep(
+                thought = "Данные получены, можно ответить пользователю.",
+                action = null,
+                actionInput = null,
+                finalAnswer = answer,
+            ),
+        )
+    }
+
+    private fun batteryLevel(observation: String): String {
+        val marker = "\"data\":\""
+        val start = observation.indexOf(marker)
+        if (start < 0) return observation.ifBlank { "неизвестен" }
+        val from = start + marker.length
+        val end = observation.indexOf('"', from)
+        return if (end > from) observation.substring(from, end) else observation
     }
 }
 
-class FakeToolRegistry {
-    suspend fun execute(action: String?, actionInput: JsonElement?): ToolResult {
-        // Имитируем задержку работы Android API
+class FakeToolRegistry : AgentToolRegistry {
+    override suspend fun execute(action: String?, actionInput: JsonElement?): ToolResult {
         delay(100)
 
         return when (action) {
@@ -194,6 +250,7 @@ class FakeToolRegistry {
 
 // 5. ТОЧКА ВХОДА
 /*
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.runBlocking
 
 fun main() = runBlocking {
@@ -202,6 +259,8 @@ fun main() = runBlocking {
         toolRegistry = FakeToolRegistry()
     )
 
-    orchestrator.runAgent("Узнай заряд батареи и отправь смс маме")
+    orchestrator.runAgent("Узнай заряд батареи").collect { event ->
+        println(event)
+    }
 }
 */
