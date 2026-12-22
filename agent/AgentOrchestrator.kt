@@ -4,13 +4,17 @@ import kotlinx.coroutines.delay
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import java.util.UUID
 
-// 1. МОДЕЛИ ДАННЫХ (Контракты)
+// 1. МОДЕЛИ ДАННЫХ И ПОРТЫ (Контракты модуля :agent)
 
-/**
- * Главный JSON-контракт шага агента (то, что возвращает LLM).
- */
 @Serializable
 data class AgentStep(
     val thought: String = "",
@@ -21,36 +25,88 @@ data class AgentStep(
 )
 
 /**
- * Внутренний контракт ответа от ToolRegistry (то, что возвращает Никита).
+ * Контракт результата инструмента, согласованный 1-в-1 с ToolExecutionResult из :tool-registry.
  */
-@Serializable
-data class ToolResult(
-    val status: String, // "SUCCESS" или "ERROR"
-    val output: String? = null,
-    val errorCode: String? = null,
-    val executionTimeMs: Long = 0
-)
+sealed interface AgentToolResult {
+    val callId: String
+    val toolName: String
 
-// 2. ФОРМАТТЕР OBSERVATION (Твоя логика упаковки)
+    data class Success(
+        override val callId: String,
+        override val toolName: String,
+        val payload: JsonElement
+    ) : AgentToolResult
+
+    data class Failure(
+        override val callId: String,
+        override val toolName: String,
+        val code: ErrorCode,
+        val message: String
+    ) : AgentToolResult
+
+    enum class ErrorCode {
+        TOOL_NOT_FOUND,
+        INVALID_ARGUMENTS,
+        PERMISSION_DENIED,
+        USER_REJECTED,
+        EXECUTION_TIMEOUT,
+        INTERNAL_ERROR
+    }
+}
+
+/**
+ * Порт реестра инструментов для оркестратора.
+ * Повторяет API ToolRegistry, но не тянет зависимость на модуль :tool-registry.
+ */
+interface AgentToolRegistry {
+    fun getToolsJsonSchema(): JsonArray = JsonArray(emptyList())
+
+    suspend fun dispatch(
+        callId: String,
+        toolName: String,
+        rawArguments: JsonObject
+    ): AgentToolResult
+}
+
+// 2. ФОРМАТТЕР OBSERVATION
 
 class ObservationFormatter {
-    private val json = Json { encodeDefaults = false }
-
-    fun formatToolResult(result: ToolResult): String {
-        return if (result.status == "SUCCESS") {
-            // Успех: просто отдаем данные
-            """{"status":"SUCCESS","data":"${result.output ?: ""}"}"""
-        } else {
-            // Ошибка: подбираем подсказку (hint) для нейросети
-            val hint = when (result.errorCode) {
-                "INVALID_ARGUMENT" -> "Проверь схему инструмента и передай корректные аргументы."
-                "USER_REJECTED" -> "Не пытайся выполнить это действие снова. Предложи пользователю альтернативу."
-                "TOOL_NOT_FOUND" -> "Такого инструмента нет. Используй только доступные инструменты."
-                "TIMEOUT" -> "Инструмент завис. Попробуй другой подход."
-                else -> "Неизвестная ошибка. Попробуй другой инструмент."
+    fun formatToolResult(result: AgentToolResult): String {
+        val jsonObject = when (result) {
+            is AgentToolResult.Success -> buildJsonObject {
+                put("status", "SUCCESS")
+                put("data", result.payload)
             }
-            """{"status":"ERROR","error_code":"${result.errorCode}","message":"${result.output}","hint":"$hint"}"""
+
+            is AgentToolResult.Failure -> {
+                val hint = when (result.code) {
+                    AgentToolResult.ErrorCode.INVALID_ARGUMENTS ->
+                        "Проверь схему инструмента и передай корректные аргументы."
+
+                    AgentToolResult.ErrorCode.USER_REJECTED ->
+                        "Не пытайся выполнить это действие снова. Предложи пользователю альтернативу."
+
+                    AgentToolResult.ErrorCode.PERMISSION_DENIED ->
+                        "У приложения нет системного разрешения. Сообщи пользователю, какое право нужно выдать."
+
+                    AgentToolResult.ErrorCode.TOOL_NOT_FOUND ->
+                        "Такого инструмента нет. Используй только доступные инструменты."
+
+                    AgentToolResult.ErrorCode.EXECUTION_TIMEOUT ->
+                        "Инструмент завис. Попробуй другой подход."
+
+                    AgentToolResult.ErrorCode.INTERNAL_ERROR ->
+                        "Внутренняя ошибка инструмента. Попробуй другой подход или сообщи пользователю."
+                }
+                buildJsonObject {
+                    put("status", "ERROR")
+                    put("error_code", result.code.name)
+                    put("message", result.message)
+                    put("hint", hint)
+                }
+            }
         }
+        return jsonObject.toString()
     }
 }
 
@@ -58,15 +114,13 @@ class ObservationFormatter {
 
 class AgentOrchestrator(
     private val llmService: FakeLlmService,
-    private val toolRegistry: FakeToolRegistry,
+    private val toolRegistry: AgentToolRegistry,
     private val formatter: ObservationFormatter = ObservationFormatter()
 ) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
-
-    // GUARD: Жесткий лимит итераций (защита от бесконечного цикла)
     private val maxIterations = 6
 
-    suspend fun runAgent(userGoal: String) {
+    suspend fun runAgent(userGoal: String): String {
         val history = mutableListOf<AgentStep>()
         var iterations = 0
 
@@ -76,7 +130,7 @@ class AgentOrchestrator(
             iterations++
             println("--- Итерация $iterations ---")
 
-            // 1. Получаем ответ от LLM (в реальности тут вызов InferenceSelector)
+            // 1. Получаем ответ от LLM
             val rawJsonResponse = llmService.generateNextStep(history, userGoal)
             println("📥 [LLM RAW]: $rawJsonResponse")
 
@@ -84,124 +138,123 @@ class AgentOrchestrator(
             val currentStep = try {
                 json.decodeFromString<AgentStep>(rawJsonResponse)
             } catch (e: Exception) {
-                println("❌ [PARSER ERROR] Модель вернула невалидный JSON: ${e.message}")
-                // GUARD: Если JSON битый, можно сделать ретрай, но для скелета просто прерываем
-                break
+                return "Ошибка парсинга ответа модели: ${e.message}"
             }
 
-            // 3. GUARD: Проверка на финальный ответ (Успешное завершение)
+            // 3. GUARD: Финальный ответ
             if (currentStep.finalAnswer != null) {
-                println("✅ [AGENT FINISH] Финальный ответ: ${currentStep.finalAnswer}")
-                break
+                return currentStep.finalAnswer
             }
 
-            // 4. GUARD: Детектор зацикливания (Loop Detection)
+            // 4. GUARD: Детектор зацикливания
             if (isLoopDetected(history, currentStep)) {
-                println("🛑 [GUARD ALERT] Обнаружено зацикливание! Модель повторяет действие дважды.")
-                println("🔄 Передача лога в модуль Self-Reflection...")
-                break
+                return "Обнаружено зацикливание агента."
             }
 
-            // 5. Вызов инструмента (ToolRegistry)
+            // 5. Вызов инструмента через единый контракт dispatch()
             println("🔧 [TOOL EXECUTE] Вызов: ${currentStep.action}")
-            val toolResult = toolRegistry.execute(currentStep.action, currentStep.actionInput)
-            println("📦 [TOOL RESULT] Status: ${toolResult.status}, Output: ${toolResult.output}, Error: ${toolResult.errorCode}")
+            val callId = UUID.randomUUID().toString()
+            val toolResult = executeStepTool(callId, currentStep)
+            println("📦 [TOOL RESULT] $toolResult")
 
             // 6. Формирование Observation и добавление в историю
             val observationJson = formatter.formatToolResult(toolResult)
             println("👁️ [OBSERVATION]: $observationJson\n")
 
-            val stepWithObservation = currentStep.copy(observation = observationJson)
-            history.add(stepWithObservation)
-
-            delay(500) // Имитация задержки сети/инференса
+            history.add(currentStep.copy(observation = observationJson))
+            delay(500)
         }
 
-        if (iterations >= maxIterations) {
-            println("🛑 [GUARD ALERT] Достигнут лимит итераций ($maxIterations). Аварийная остановка.")
-        }
+        return "Достигнут лимит итераций ($maxIterations)."
     }
 
-    /**
-     * GUARD: Логика проверки на зацикливание.
-     * Сравниваем текущий action и action_input с предыдущим шагом.
-     */
+    private suspend fun executeStepTool(callId: String, step: AgentStep): AgentToolResult {
+        val action = step.action?.takeIf { it.isNotBlank() }
+            ?: return AgentToolResult.Failure(
+                callId = callId,
+                toolName = "",
+                code = AgentToolResult.ErrorCode.TOOL_NOT_FOUND,
+                message = "Модель не указала имя инструмента (action == null)."
+            )
+
+        val arguments: JsonObject = when (val input = step.actionInput) {
+            null, is JsonNull -> JsonObject(emptyMap())
+            is JsonObject -> input
+            else -> return AgentToolResult.Failure(
+                callId = callId,
+                toolName = action,
+                code = AgentToolResult.ErrorCode.INVALID_ARGUMENTS,
+                message = "Ожидался JSON-объект в action_input, получено: $input"
+            )
+        }
+
+        return toolRegistry.dispatch(
+            callId = callId,
+            toolName = action,
+            rawArguments = arguments
+        )
+    }
+
     private fun isLoopDetected(history: List<AgentStep>, currentStep: AgentStep): Boolean {
         if (history.isEmpty()) return false
         val lastStep = history.last()
-
         return lastStep.action == currentStep.action &&
                 lastStep.actionInput == currentStep.actionInput
     }
 }
 
-// 4. ЗАГЛУШКИ (Stubs) ДЛЯ ТЕСТИРОВАНИЯ ЦИКЛА
+// 4. ЗАГЛУШКИ ДЛЯ ТЕСТИРОВАНИЯ
 
 class FakeLlmService {
-    private var callCount = 0
-
-    suspend fun generateNextStep(history: List<AgentStep>, userGoal: String): String {
-        callCount++
-        return when (callCount) {
-            // Шаг 1: Модель просит заряд батареи
-            1 -> """
-                {"thought": "Мне нужно узнать заряд батареи.", "action": "get_battery", "action_input": {}, "final_answer": null}
+    fun generateNextStep(history: List<AgentStep>, userGoal: String): String {
+        return if (history.isEmpty()) {
+            """
+            {
+              "thought": "Пользователь спрашивает время, вызову get_current_time.",
+              "action": "get_current_time",
+              "action_input": {},
+              "final_answer": null
+            }
             """.trimIndent()
-
-            // Шаг 2: Модель просит отправить SMS (допустим, нет прав)
-            2 -> """
-                {"thought": "Теперь надо отправить SMS.", "action": "send_sms", "action_input": {"text": "Привет"}, "final_answer": null}
-            """.trimIndent()
-
-            // Шаг 3: МОДЕЛЬ ЗАЦИКЛИВАЕТСЯ (повторяет то же самое SMS и те же аргументы)
-            3 -> """
-                {"thought": "Почему не отправилось? Попробую еще раз.", "action": "send_sms", "action_input": {"text": "Привет"}, "final_answer": null}
-            """.trimIndent()
-
-            // Шаг 4: (Если бы не сработал Guard) Модель дает финальный ответ
-            else -> """
-                {"thought": "Задача выполнена.", "action": null, "action_input": null, "final_answer": "Я узнал заряд и попытался отправить SMS, но не вышло."}
-            """.trimIndent()
+        } else {
+            val observation = history.last().observation ?: "нет данных"
+            buildJsonObject {
+                put("thought", "Инструмент вернул результат, отдаю пользователю.")
+                put("action", JsonNull)
+                put("action_input", JsonNull)
+                put("final_answer", "Ответ инструмента: $observation")
+            }.toString()
         }
     }
 }
 
-class FakeToolRegistry {
-    suspend fun execute(action: String?, actionInput: JsonElement?): ToolResult {
-        // Имитируем задержку работы Android API
+class FakeToolRegistry : AgentToolRegistry {
+    override suspend fun dispatch(
+        callId: String,
+        toolName: String,
+        rawArguments: JsonObject
+    ): AgentToolResult {
         delay(100)
+        return when (toolName) {
+            "get_battery" -> AgentToolResult.Success(
+                callId = callId,
+                toolName = toolName,
+                payload = JsonPrimitive("85%")
+            )
 
-        return when (action) {
-            "get_battery" -> ToolResult(
-                status = "SUCCESS",
-                output = "85%",
-                executionTimeMs = 100
+            "send_sms" -> AgentToolResult.Failure(
+                callId = callId,
+                toolName = toolName,
+                code = AgentToolResult.ErrorCode.USER_REJECTED,
+                message = "Пользователь отклонил диалог подтверждения"
             )
-            "send_sms" -> ToolResult(
-                status = "ERROR",
-                output = "Пользователь отклонил диалог подтверждения",
-                errorCode = "USER_REJECTED",
-                executionTimeMs = 100
-            )
-            else -> ToolResult(
-                status = "ERROR",
-                output = "Инструмент не найден",
-                errorCode = "TOOL_NOT_FOUND"
+
+            else -> AgentToolResult.Failure(
+                callId = callId,
+                toolName = toolName,
+                code = AgentToolResult.ErrorCode.TOOL_NOT_FOUND,
+                message = "Инструмент '$toolName' не найден"
             )
         }
     }
 }
-
-// 5. ТОЧКА ВХОДА
-/*
-import kotlinx.coroutines.runBlocking
-
-fun main() = runBlocking {
-    val orchestrator = AgentOrchestrator(
-        llmService = FakeLlmService(),
-        toolRegistry = FakeToolRegistry()
-    )
-
-    orchestrator.runAgent("Узнай заряд батареи и отправь смс маме")
-}
-*/
