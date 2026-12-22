@@ -10,6 +10,7 @@ import com.meh.ai.assistant.domain.acceptsNewPrompt
 import com.meh.ai.connectivity.domain.ConnectivityObserver
 import com.mehmat.assistant.agent.AgentOrchestrator
 import com.mehmat.assistant.agent.AgentRunEvent
+import com.mehmat.assistant.agent.AgentToolRegistry
 import com.mehmat.assistant.agent.FakeLlmService
 import com.mehmat.assistant.agent.FakeToolRegistry
 import kotlinx.coroutines.CancellationException
@@ -22,9 +23,10 @@ import kotlinx.coroutines.launch
 class AssistantViewModel @JvmOverloads constructor(
     private val reducer: AssistantReducer = AssistantReducer(),
     connectivity: ConnectivityObserver? = null,
+    toolRegistry: AgentToolRegistry = FakeToolRegistry(),
     private val reactLoop: AgentOrchestrator = AgentOrchestrator(
         llmService = FakeLlmService(),
-        toolRegistry = FakeToolRegistry(),
+        toolRegistry = toolRegistry,
     ),
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(AssistantUiState())

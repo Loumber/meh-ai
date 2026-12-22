@@ -6,8 +6,8 @@ import com.meh.ai.assistant.domain.ObservationStatus
 import com.meh.ai.assistant.domain.RunPhase
 import com.mehmat.assistant.agent.AgentOrchestrator
 import com.mehmat.assistant.agent.AgentToolRegistry
+import com.mehmat.assistant.agent.AgentToolResult
 import com.mehmat.assistant.agent.FakeLlmService
-import com.mehmat.assistant.agent.ToolResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -15,7 +15,9 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
-import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -50,16 +52,16 @@ class AssistantViewModelTest {
             ),
         )
 
-        viewModel.onEvent(AssistantEvent.SendPrompt("Сколько заряда?"))
+        viewModel.onEvent(AssistantEvent.SendPrompt("Который час?"))
         advanceUntilIdle()
 
         val state = viewModel.uiState.value
         val turn = state.items.filterIsInstance<ChatItem.AgentTurn>().single()
         assertEquals(RunPhase.COMPLETED, state.runPhase)
         val answer = turn.finalAnswer.orEmpty()
-        assertTrue(answer.contains("Сколько заряда?"))
-        assertTrue(answer.contains("85%"))
-        assertEquals("get_battery", turn.steps.first().action)
+        assertTrue(answer.contains("Который час?"))
+        assertTrue(answer.contains("2026-12-22T21:16:00+03:00"))
+        assertEquals("get_current_time", turn.steps.first().action)
         assertEquals(ObservationStatus.Success, turn.steps.first().observationStatus)
     }
 
@@ -72,7 +74,7 @@ class AssistantViewModelTest {
             ),
         )
 
-        viewModel.onEvent(AssistantEvent.SendPrompt("Сколько заряда?"))
+        viewModel.onEvent(AssistantEvent.SendPrompt("Который час?"))
         viewModel.onEvent(AssistantEvent.CancelRun)
         advanceUntilIdle()
 
@@ -83,7 +85,19 @@ class AssistantViewModelTest {
 }
 
 private class InstantToolRegistry : AgentToolRegistry {
-    override suspend fun execute(action: String?, actionInput: JsonElement?): ToolResult {
-        return ToolResult(status = "SUCCESS", output = "85%")
+    override suspend fun dispatch(
+        callId: String,
+        toolName: String,
+        rawArguments: JsonObject,
+    ): AgentToolResult {
+        return AgentToolResult.Success(
+            callId = callId,
+            toolName = toolName,
+            payload = buildJsonObject {
+                put("isoDateTime", "2026-12-22T21:16:00+03:00")
+                put("timeZone", "Europe/Moscow")
+                put("dayOfWeek", "TUESDAY")
+            },
+        )
     }
 }
