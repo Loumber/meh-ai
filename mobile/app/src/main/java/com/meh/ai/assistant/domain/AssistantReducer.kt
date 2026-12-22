@@ -23,7 +23,9 @@ class AssistantReducer {
             is AssistantEvent.OpenChat -> openChat(state, event.id)
             is AssistantEvent.DeleteChat -> deleteChat(state, event.id)
             AssistantEvent.ConsumeError -> consumeError(state)
+            is AssistantEvent.ApplyStep -> applyStep(state, event.step, event.sessionId)
             is AssistantEvent.FinishRun -> finishRun(state, event.answer, event.sessionId)
+            is AssistantEvent.FailRun -> failRun(state, event.reason, event.sessionId)
         }
         if (next === state) return state
         return applyRoute(next).withActiveSaved()
@@ -235,17 +237,44 @@ class AssistantReducer {
         return state.showing(remaining.first()).copy(sessions = remaining)
     }
 
+    private fun applyStep(state: AssistantUiState, step: ReActStep, sessionId: String?): AssistantUiState {
+        return updateRunningSession(state, sessionId) { session ->
+            session.updateLatestTurn { turn ->
+                turn.copy(steps = turn.steps.upsert(step), traceExpanded = true)
+            }
+        }
+    }
+
     private fun finishRun(state: AssistantUiState, answer: String, sessionId: String?): AssistantUiState {
+        return updateRunningSession(state, sessionId) { session ->
+            session.withAnswer(answer)
+        }
+    }
+
+    private fun failRun(state: AssistantUiState, reason: String, sessionId: String?): AssistantUiState {
+        return updateRunningSession(state, sessionId) { session ->
+            session.updateLatestTurn { turn ->
+                turn.copy(steps = turn.steps.withFailure(reason), traceExpanded = true)
+            }.copy(
+                runPhase = RunPhase.FAILED,
+                banner = AssistantBanner.RunFailed,
+            )
+        }
+    }
+
+    private fun updateRunningSession(
+        state: AssistantUiState,
+        sessionId: String?,
+        transform: (ChatSession) -> ChatSession,
+    ): AssistantUiState {
         val targetId = sessionId ?: state.activeSessionId
         if (targetId == state.activeSessionId) {
             if (state.runPhase != RunPhase.INFERRING) return state
-            return state.updateLatestTurn { turn ->
-                turn.copy(finalAnswer = answer, traceExpanded = false)
-            }.copy(runPhase = RunPhase.COMPLETED)
+            return state.showing(transform(state.toSession()))
         }
         val sessions = state.sessions.map { session ->
             if (session.id == targetId && session.runPhase == RunPhase.INFERRING) {
-                session.withAnswer(answer)
+                transform(session)
             } else {
                 session
             }
@@ -328,12 +357,54 @@ private fun List<ChatSession>.replaced(id: String, session: ChatSession): List<C
 
 private fun ChatSession.withAnswer(answer: String): ChatSession {
     val index = items.indexOfLast { it is ChatItem.AgentTurn }
-    if (index < 0) return copy(runPhase = RunPhase.COMPLETED, title = chatTitle(items))
+    if (index < 0) return copy(runPhase = RunPhase.COMPLETED, title = chatTitle(items), banner = null)
     val updated = items.toMutableList()
     val turn = updated[index] as ChatItem.AgentTurn
     updated[index] = turn.copy(finalAnswer = answer, traceExpanded = false)
-    return copy(items = updated, runPhase = RunPhase.COMPLETED, title = chatTitle(updated))
+    return copy(
+        items = updated,
+        runPhase = RunPhase.COMPLETED,
+        title = chatTitle(updated),
+        banner = null,
+    )
 }
+
+private fun ChatSession.updateLatestTurn(
+    transform: (ChatItem.AgentTurn) -> ChatItem.AgentTurn,
+): ChatSession {
+    val index = items.indexOfLast { it is ChatItem.AgentTurn }
+    if (index < 0) return this
+    val updated = items.toMutableList()
+    updated[index] = transform(items[index] as ChatItem.AgentTurn)
+    return copy(items = updated, title = chatTitle(updated))
+}
+
+private fun List<ReActStep>.upsert(step: ReActStep): List<ReActStep> {
+    val index = indexOfLast { it.index == step.index }
+    if (index < 0) return this + step
+    return mapIndexed { current, existing -> if (current == index) step else existing }
+}
+
+private fun List<ReActStep>.withFailure(reason: String): List<ReActStep> {
+    val last = lastOrNull()
+    if (last == null) {
+        return listOf(failureStep(index = 1, reason = reason))
+    }
+    if (last.observationStatus == ObservationStatus.Pending) {
+        return dropLast(1) + last.observed(reason, ObservationStatus.Error)
+    }
+    return this + failureStep(index = last.index + 1, reason = reason)
+}
+
+private fun failureStep(index: Int, reason: String) = ReActStep(
+    index = index,
+    thought = "",
+    action = null,
+    actionInput = null,
+    observation = reason,
+    observationStatus = ObservationStatus.Error,
+    requiresApproval = false,
+)
 
 private fun AssistantUiState.updateLatestTurn(
     transform: (ChatItem.AgentTurn) -> ChatItem.AgentTurn,

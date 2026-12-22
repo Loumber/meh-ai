@@ -1,6 +1,8 @@
 package com.mehmat.assistant.agent
 
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -10,6 +12,9 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.util.UUID
 
@@ -52,6 +57,10 @@ sealed interface AgentToolResult {
         EXECUTION_TIMEOUT,
         INTERNAL_ERROR
     }
+}
+
+fun interface AgentLlmService {
+    suspend fun generateNextStep(history: List<AgentStep>, userGoal: String): String
 }
 
 /**
@@ -113,59 +122,96 @@ class ObservationFormatter {
 // 3. ОРКЕСТРАТОР ЦИКЛА (Agent Core)
 
 class AgentOrchestrator(
-    private val llmService: FakeLlmService,
+    private val llmService: AgentLlmService,
     private val toolRegistry: AgentToolRegistry,
     private val formatter: ObservationFormatter = ObservationFormatter()
 ) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    private val prettyJson = Json { prettyPrint = true }
+
+    // GUARD: Жесткий лимит итераций (защита от бесконечного цикла)
     private val maxIterations = 6
 
-    suspend fun runAgent(userGoal: String): String {
+    fun runAgent(userGoal: String): Flow<AgentRunEvent> = flow {
         val history = mutableListOf<AgentStep>()
         var iterations = 0
 
-        println("🚀 [AGENT START] Цель: $userGoal\n")
-
         while (iterations < maxIterations) {
             iterations++
-            println("--- Итерация $iterations ---")
 
-            // 1. Получаем ответ от LLM
             val rawJsonResponse = llmService.generateNextStep(history, userGoal)
-            println("📥 [LLM RAW]: $rawJsonResponse")
-
-            // 2. Десериализация (Parser)
             val currentStep = try {
                 json.decodeFromString<AgentStep>(rawJsonResponse)
             } catch (e: Exception) {
-                return "Ошибка парсинга ответа модели: ${e.message}"
+                emit(AgentRunEvent.Failed("Модель вернула невалидный JSON: ${e.message}"))
+                return@flow
             }
 
-            // 3. GUARD: Финальный ответ
-            if (currentStep.finalAnswer != null) {
-                return currentStep.finalAnswer
+            if (!currentStep.finalAnswer.isNullOrBlank()) {
+                if (currentStep.thought.isNotBlank()) {
+                    emit(
+                        AgentRunEvent.Step(
+                            AgentTraceStep(
+                                index = iterations,
+                                thought = currentStep.thought,
+                                action = null,
+                                actionInput = null,
+                                observation = null,
+                                observationStatus = AgentObservationStatus.Success,
+                            ),
+                        ),
+                    )
+                }
+                emit(AgentRunEvent.Completed(currentStep.finalAnswer))
+                return@flow
             }
 
-            // 4. GUARD: Детектор зацикливания
+            if (currentStep.action.isNullOrBlank()) {
+                emit(AgentRunEvent.Failed("Модель не вернула действие и финальный ответ."))
+                return@flow
+            }
+
             if (isLoopDetected(history, currentStep)) {
-                return "Обнаружено зацикливание агента."
+                emit(
+                    AgentRunEvent.Failed(
+                        "Обнаружено зацикливание: модель повторяет действие '${currentStep.action}' с теми же аргументами.",
+                    ),
+                )
+                return@flow
             }
 
-            // 5. Вызов инструмента через единый контракт dispatch()
-            println("🔧 [TOOL EXECUTE] Вызов: ${currentStep.action}")
+            emit(
+                AgentRunEvent.Step(
+                    currentStep.toTraceStep(
+                        index = iterations,
+                        observation = null,
+                        status = AgentObservationStatus.Pending,
+                    ),
+                ),
+            )
+
             val callId = UUID.randomUUID().toString()
             val toolResult = executeStepTool(callId, currentStep)
-            println("📦 [TOOL RESULT] $toolResult")
-
-            // 6. Формирование Observation и добавление в историю
             val observationJson = formatter.formatToolResult(toolResult)
-            println("👁️ [OBSERVATION]: $observationJson\n")
+            val status = if (toolResult is AgentToolResult.Success) {
+                AgentObservationStatus.Success
+            } else {
+                AgentObservationStatus.Error
+            }
+            emit(
+                AgentRunEvent.Step(
+                    currentStep.toTraceStep(
+                        index = iterations,
+                        observation = observationJson,
+                        status = status,
+                    ),
+                ),
+            )
 
             history.add(currentStep.copy(observation = observationJson))
-            delay(500)
         }
 
-        return "Достигнут лимит итераций ($maxIterations)."
+        emit(AgentRunEvent.Failed("Достигнут лимит итераций ($maxIterations)."))
     }
 
     private suspend fun executeStepTool(callId: String, step: AgentStep): AgentToolResult {
@@ -199,32 +245,70 @@ class AgentOrchestrator(
         if (history.isEmpty()) return false
         val lastStep = history.last()
         return lastStep.action == currentStep.action &&
-                lastStep.actionInput == currentStep.actionInput
+            lastStep.actionInput == currentStep.actionInput
+    }
+
+    private fun AgentStep.toTraceStep(
+        index: Int,
+        observation: String?,
+        status: AgentObservationStatus,
+    ): AgentTraceStep {
+        return AgentTraceStep(
+            index = index,
+            thought = thought,
+            action = action,
+            actionInput = formatActionInput(actionInput),
+            observation = observation,
+            observationStatus = status,
+        )
+    }
+
+    private fun formatActionInput(actionInput: JsonElement?): String? {
+        if (actionInput == null || actionInput is JsonNull) return null
+        return prettyJson.encodeToString(JsonElement.serializer(), actionInput)
     }
 }
 
 // 4. ЗАГЛУШКИ ДЛЯ ТЕСТИРОВАНИЯ
 
-class FakeLlmService {
-    fun generateNextStep(history: List<AgentStep>, userGoal: String): String {
-        return if (history.isEmpty()) {
-            """
-            {
-              "thought": "Пользователь спрашивает время, вызову get_current_time.",
-              "action": "get_current_time",
-              "action_input": {},
-              "final_answer": null
-            }
-            """.trimIndent()
-        } else {
-            val observation = history.last().observation ?: "нет данных"
-            buildJsonObject {
-                put("thought", "Инструмент вернул результат, отдаю пользователю.")
-                put("action", JsonNull)
-                put("action_input", JsonNull)
-                put("final_answer", "Ответ инструмента: $observation")
-            }.toString()
+class FakeLlmService : AgentLlmService {
+    private val json = Json { encodeDefaults = true; ignoreUnknownKeys = true }
+
+    override suspend fun generateNextStep(history: List<AgentStep>, userGoal: String): String {
+        if (history.isEmpty()) {
+            return json.encodeToString(
+                AgentStep.serializer(),
+                AgentStep(
+                    thought = "Пользователь спрашивает время, вызову get_current_time.",
+                    action = "get_current_time",
+                    actionInput = JsonObject(emptyMap()),
+                    finalAnswer = null,
+                ),
+            )
         }
+
+        val observation = history.last().observation.orEmpty()
+        val answer = "По запросу «${userGoal.trim()}» сейчас ${currentTime(observation)}."
+        return json.encodeToString(
+            AgentStep.serializer(),
+            AgentStep(
+                thought = "Данные получены, можно ответить пользователю.",
+                action = null,
+                actionInput = null,
+                finalAnswer = answer,
+            ),
+        )
+    }
+
+    private fun currentTime(observation: String): String {
+        val parsed = runCatching { json.parseToJsonElement(observation).jsonObject }.getOrNull()
+        val data = parsed?.get("data")
+        val iso = when (data) {
+            is JsonObject -> data["isoDateTime"]?.jsonPrimitive?.contentOrNull
+            is JsonPrimitive -> data.contentOrNull
+            else -> null
+        }
+        return iso?.takeIf { it.isNotBlank() } ?: observation.ifBlank { "время неизвестно" }
     }
 }
 
@@ -236,10 +320,14 @@ class FakeToolRegistry : AgentToolRegistry {
     ): AgentToolResult {
         delay(100)
         return when (toolName) {
-            "get_battery" -> AgentToolResult.Success(
+            "get_current_time" -> AgentToolResult.Success(
                 callId = callId,
                 toolName = toolName,
-                payload = JsonPrimitive("85%")
+                payload = buildJsonObject {
+                    put("isoDateTime", "2026-12-22T21:16:00+03:00")
+                    put("timeZone", "Europe/Moscow")
+                    put("dayOfWeek", "TUESDAY")
+                }
             )
 
             "send_sms" -> AgentToolResult.Failure(
@@ -258,3 +346,20 @@ class FakeToolRegistry : AgentToolRegistry {
         }
     }
 }
+
+// 5. ТОЧКА ВХОДА
+/*
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.runBlocking
+
+fun main() = runBlocking {
+    val orchestrator = AgentOrchestrator(
+        llmService = FakeLlmService(),
+        toolRegistry = FakeToolRegistry()
+    )
+
+    orchestrator.runAgent("Который час?").collect { event ->
+        println(event)
+    }
+}
+*/

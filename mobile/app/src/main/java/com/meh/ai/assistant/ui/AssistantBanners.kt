@@ -63,7 +63,7 @@ private fun BannerAction(
     onOpenSettings: () -> Unit,
 ) {
     when (banner) {
-        AssistantBanner.RunStopped -> {
+        AssistantBanner.RunStopped, AssistantBanner.RunFailed -> {
             if (!retryPrompt.isNullOrBlank()) {
                 TextButton(onClick = { onRetry(retryPrompt) }) {
                     Text("Повторить", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge)

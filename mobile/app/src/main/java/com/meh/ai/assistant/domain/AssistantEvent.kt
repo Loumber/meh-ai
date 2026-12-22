@@ -19,5 +19,7 @@ sealed interface AssistantEvent {
     data class OpenChat(val id: String) : AssistantEvent
     data class DeleteChat(val id: String) : AssistantEvent
     data object ConsumeError : AssistantEvent
+    data class ApplyStep(val step: ReActStep, val sessionId: String? = null) : AssistantEvent
     data class FinishRun(val answer: String, val sessionId: String? = null) : AssistantEvent
+    data class FailRun(val reason: String, val sessionId: String? = null) : AssistantEvent
 }

@@ -24,6 +24,7 @@ enum class ObservationStatus {
 
 enum class AssistantBanner {
     RunStopped,
+    RunFailed,
     MissingApiKey,
 }
 

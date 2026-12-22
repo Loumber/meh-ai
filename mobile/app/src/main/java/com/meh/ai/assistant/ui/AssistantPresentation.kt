@@ -29,6 +29,7 @@ internal fun AssistantUiState.headerSubtitle(): String = when {
 
 internal fun AssistantBanner.message(): String = when (this) {
     AssistantBanner.RunStopped -> "Остановлено"
+    AssistantBanner.RunFailed -> "Не удалось завершить задачу"
     AssistantBanner.MissingApiKey -> "Сначала сохраните ключ OpenRouter"
 }
 
