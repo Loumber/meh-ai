@@ -6,6 +6,7 @@ plugins {
 
 android {
     namespace = "com.meh.ai"
+    ndkVersion = libs.versions.ndk.get()
     compileSdk {
         version = release(37)
     }
@@ -63,7 +64,8 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.material.icons.extended)
-    implementation(libs.androidx.ui.test.junit4)
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
@@ -76,4 +78,6 @@ dependencies {
     testImplementation(libs.robolectric)
     implementation(project(":tool-registry"))
     implementation(project(":agent"))
+    implementation(project(":inference-local"))
+    implementation(project(":inference-openrouter"))
 }

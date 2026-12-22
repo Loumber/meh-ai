@@ -22,6 +22,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -38,12 +39,14 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.meh.ai.assistant.domain.AssistantEvent
 import com.meh.ai.assistant.domain.AssistantUiState
+import com.meh.ai.assistant.domain.DefaultCloudModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SettingsSheet(
     state: AssistantUiState,
     onEvent: (AssistantEvent) -> Unit,
+    onChooseLocalModel: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -70,21 +73,25 @@ internal fun SettingsSheet(
                 color = colors.onSurface,
             )
             Text(
-                text = "История одна. Переключатель в шапке выбирает, какая модель ответит на следующее сообщение. Без интернета Cloud на это время сам переходит на локальную.",
+                text = "Для Cloud нужны интернет и ключ OpenRouter. Если поле модели пустое, используется бесплатный маршрутизатор OpenRouter.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp, bottom = 20.dp),
             )
-            SettingsField(
-                label = "Локальная модель",
-                value = state.localModelLabel,
-                placeholder = "имя файла .gguf",
-                onValueChange = { onEvent(AssistantEvent.UpdateLocalModel(it)) },
+            Text(
+                text = state.localModelLabel.ifBlank { "Локальная модель не выбрана" },
+                style = MaterialTheme.typography.bodyMedium,
             )
+            OutlinedButton(onClick = onChooseLocalModel, enabled = !state.localModelImporting) {
+                Text(if (state.localModelImporting) "Импорт GGUF…" else "Выбрать GGUF")
+            }
+            state.localModelError?.let {
+                Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.error)
+            }
             SettingsField(
                 label = "Модель OpenRouter",
                 value = state.cloudModelLabel,
-                placeholder = "openai/gpt-4.1-mini",
+                placeholder = DefaultCloudModel,
                 onValueChange = { onEvent(AssistantEvent.UpdateCloudModel(it)) },
                 modifier = Modifier.padding(top = 16.dp),
             )

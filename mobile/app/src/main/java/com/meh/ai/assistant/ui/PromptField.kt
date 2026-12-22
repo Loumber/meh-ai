@@ -46,13 +46,14 @@ internal fun PromptField(
     onSend: (String) -> Unit,
     onStop: () -> Unit,
     modifier: Modifier = Modifier,
+    submissionEnabled: Boolean = true,
 ) {
     val colors = MaterialTheme.colorScheme
     val focusManager = LocalFocusManager.current
     val readOnly = runPhase == RunPhase.WAITING_FOR_USER_APPROVAL
     val showStop = runPhase == RunPhase.INFERRING
     val showSend = runPhase.acceptsNewPrompt
-    val sendEnabled = draft.isNotBlank()
+    val sendEnabled = submissionEnabled && draft.isNotBlank()
     val interactionSource = remember { MutableInteractionSource() }
     val focused by interactionSource.collectIsFocusedAsState()
     val borderColor = if (focused && !readOnly) colors.outline else colors.outlineVariant
