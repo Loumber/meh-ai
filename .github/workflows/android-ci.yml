@@ -26,6 +26,9 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x mobile/gradlew
 
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
       - name: Set up native build tools
         run: |
           sdkmanager --install --channel=3 'ndk;30.0.16248370'
