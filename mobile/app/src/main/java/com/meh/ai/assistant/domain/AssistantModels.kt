@@ -26,6 +26,8 @@ enum class AssistantBanner {
     RunStopped,
     RunFailed,
     MissingApiKey,
+    LocalUnavailable,
+    CloudOffline,
 }
 
 enum class TracePhase {
@@ -84,6 +86,7 @@ data class ChatSession(
 )
 
 const val NewChatTitle = "Новый чат"
+const val DefaultCloudModel = "openrouter/free"
 const val DefaultChatId = "chat-0"
 
 fun chatTitle(items: List<ChatItem>): String {
@@ -102,6 +105,8 @@ data class AssistantUiState(
     val apiKey: String = "",
     val hasApiKey: Boolean = false,
     val hasLocalModel: Boolean = false,
+    val localModelImporting: Boolean = false,
+    val localModelError: String? = null,
     val cloudOffline: Boolean = false,
     val items: List<ChatItem> = emptyList(),
     val runPhase: RunPhase = RunPhase.IDLE,
@@ -113,10 +118,15 @@ data class AssistantUiState(
     val activeSessionId: String = DefaultChatId,
     val sessions: List<ChatSession> = listOf(ChatSession(id = DefaultChatId)),
 ) {
+    val retryMode: InferenceMode?
+        get() = if (runPhase == RunPhase.FAILED) (items.lastOrNull() as? ChatItem.AgentTurn)?.mode else null
+
+    fun importBlocks(mode: InferenceMode): Boolean = mode == InferenceMode.LOCAL && localModelImporting
+
     val modelLabel: String
         get() = when (mode) {
             InferenceMode.LOCAL -> localModelLabel
-            InferenceMode.CLOUD -> cloudModelLabel
+            InferenceMode.CLOUD -> cloudModelLabel.trim().ifEmpty { DefaultCloudModel }
         }
 }
 

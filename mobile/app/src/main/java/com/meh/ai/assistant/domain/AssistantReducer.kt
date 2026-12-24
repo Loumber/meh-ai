@@ -7,7 +7,15 @@ class AssistantReducer {
     fun reduce(state: AssistantUiState, event: AssistantEvent): AssistantUiState {
         val next = when (event) {
             is AssistantEvent.UpdateDraft -> updateDraft(state, event.text)
-            is AssistantEvent.SendPrompt -> sendPrompt(state, event.text)
+            is AssistantEvent.SendPrompt -> sendPrompt(state, event.text, state.mode)
+            AssistantEvent.Retry -> {
+                val mode = state.retryMode
+                val prompt = state.retryPrompt
+                if (mode == null || prompt == null) state else sendPrompt(state, prompt, mode)
+            }
+            is AssistantEvent.ShowBanner -> state.copy(banner = event.banner)
+            AssistantEvent.LocalModelImportStarted -> state.copy(localModelImporting = true, localModelError = null)
+            is AssistantEvent.LocalModelImportFailed -> state.copy(localModelImporting = false, localModelError = event.message)
             AssistantEvent.CancelRun -> cancelRun(state)
             is AssistantEvent.ToggleTrace -> toggleTrace(state, event.turnId)
             AssistantEvent.ApprovePending -> approvePending(state)
@@ -36,7 +44,7 @@ class AssistantReducer {
         return state.copy(draft = text)
     }
 
-    private fun sendPrompt(state: AssistantUiState, text: String): AssistantUiState {
+    private fun sendPrompt(state: AssistantUiState, text: String, mode: InferenceMode): AssistantUiState {
         val prompt = text.trim()
         if (prompt.isEmpty() || !state.runPhase.acceptsNewPrompt) return state
         val user = ChatItem.UserMessage(id = newId(), text = prompt)
@@ -45,11 +53,12 @@ class AssistantReducer {
             steps = emptyList(),
             finalAnswer = null,
             traceExpanded = true,
-            mode = state.mode,
-            modelLabel = state.modelLabel,
+            mode = mode,
+            modelLabel = state.copy(mode = mode).modelLabel,
         )
         return state.copy(
             items = state.items + user + turn,
+            mode = mode,
             runPhase = RunPhase.INFERRING,
             draft = "",
             banner = null,
@@ -184,7 +193,9 @@ class AssistantReducer {
     }
 
     private fun updateLocalModel(state: AssistantUiState, label: String): AssistantUiState {
-        return state.copy(localModelLabel = label, hasLocalModel = label.isNotBlank())
+        return state.copy(localModelLabel = label, hasLocalModel = label.isNotBlank(),
+            localModelImporting = false, localModelError = null,
+            banner = state.banner.takeUnless { it == AssistantBanner.LocalUnavailable })
     }
 
     private fun updateApiKey(state: AssistantUiState, key: String): AssistantUiState {

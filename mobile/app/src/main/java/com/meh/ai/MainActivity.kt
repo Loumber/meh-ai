@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.meh.ai.assistant.data.LocalModelStore
 import com.meh.ai.assistant.data.ToolRegistryAdapter
 import com.meh.ai.assistant.presentation.AssistantViewModel
 import com.meh.ai.assistant.ui.AssistantScreen
@@ -37,7 +38,8 @@ class MainActivity : ComponentActivity() {
                         initializer {
                             AssistantViewModel(
                                 connectivity = NetworkCallbackConnectivityObserver(appContext),
-                                toolRegistry = ToolRegistryAdapter(toolsContainer.toolRegistry)
+                                toolRegistry = ToolRegistryAdapter(toolsContainer.toolRegistry),
+                                localModelStore = LocalModelStore(appContext),
                             )
                         }
                     }

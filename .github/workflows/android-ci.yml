@@ -26,6 +26,16 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x mobile/gradlew
 
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Set up native build tools
+        run: |
+          sdkmanager --install --channel=3 'ndk;30.0.16248370'
+          python3 -m venv "$RUNNER_TEMP/meh-ai-cmake"
+          "$RUNNER_TEMP/meh-ai-cmake/bin/pip" install 'cmake==3.28.3'
+          echo "$RUNNER_TEMP/meh-ai-cmake/bin" >> "$GITHUB_PATH"
+
       - name: Build Debug APK with Gradle
         run: |
           cd mobile

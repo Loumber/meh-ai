@@ -4,6 +4,10 @@ import com.meh.ai.connectivity.domain.InternetLink
 sealed interface AssistantEvent {
     data class UpdateDraft(val text: String) : AssistantEvent
     data class SendPrompt(val text: String) : AssistantEvent
+    data object Retry : AssistantEvent
+    data class ShowBanner(val banner: AssistantBanner) : AssistantEvent
+    data object LocalModelImportStarted : AssistantEvent
+    data class LocalModelImportFailed(val message: String) : AssistantEvent
     data object CancelRun : AssistantEvent
     data class ToggleTrace(val turnId: String) : AssistantEvent
     data object ApprovePending : AssistantEvent

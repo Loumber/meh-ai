@@ -1,13 +1,17 @@
 package com.meh.ai.assistant.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
@@ -17,10 +21,12 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.rememberDrawerState
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -52,10 +58,14 @@ fun AssistantScreen(
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let(viewModel::importLocalModel)
+    }
     AssistantContent(
         state = state,
         onEvent = viewModel::onEvent,
         modifier = modifier,
+        onChooseLocalModel = { modelPicker.launch(arrayOf("*/*")) },
     )
 }
 
@@ -64,6 +74,7 @@ internal fun AssistantContent(
     state: AssistantUiState,
     onEvent: (AssistantEvent) -> Unit,
     modifier: Modifier = Modifier,
+    onChooseLocalModel: () -> Unit = {},
 ) {
     val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
@@ -149,8 +160,9 @@ internal fun AssistantContent(
                     state.banner?.let { banner ->
                         RunBanner(
                             banner = banner,
-                            retryPrompt = state.retryPrompt,
-                            onRetry = { onEvent(AssistantEvent.SendPrompt(it)) },
+                            canRetry = state.retryMode != null,
+                            retryEnabled = state.retryMode?.let { !state.importBlocks(it) } == true,
+                            onRetry = { onEvent(AssistantEvent.Retry) },
                             onOpenSettings = { settingsOpen = true },
                             onDismiss = { onEvent(AssistantEvent.ConsumeError) },
                         )
@@ -164,12 +176,22 @@ internal fun AssistantContent(
                 }
             }
             HorizontalDivider(thickness = 1.dp, color = colors.outlineVariant)
+            if (state.localModelImporting) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+                Text(
+                    text = "Импорт локальной модели…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+            }
             PromptField(
                 draft = state.draft,
                 runPhase = state.runPhase,
                 onDraftChange = { onEvent(AssistantEvent.UpdateDraft(it)) },
                 onSend = { onEvent(AssistantEvent.SendPrompt(it)) },
                 onStop = { onEvent(AssistantEvent.CancelRun) },
+                submissionEnabled = !state.importBlocks(state.mode),
                 modifier = Modifier.windowInsetsPadding(
                     WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom),
                 ),
@@ -186,6 +208,7 @@ internal fun AssistantContent(
             SettingsSheet(
                 state = state,
                 onEvent = onEvent,
+                onChooseLocalModel = onChooseLocalModel,
                 onDismiss = { settingsOpen = false },
             )
         }

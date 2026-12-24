@@ -22,14 +22,15 @@ internal fun AssistantUiState.showsOffline(): Boolean {
 
 internal fun AssistantUiState.headerSubtitle(): String = when {
     showsOffline() -> "нет сети"
-    mode == InferenceMode.CLOUD && cloudModelLabel.isBlank() -> "OpenRouter"
-    mode == InferenceMode.CLOUD -> "OpenRouter · $cloudModelLabel"
+    mode == InferenceMode.CLOUD -> "OpenRouter · $modelLabel"
     else -> localModelLabel
 }
 
 internal fun AssistantBanner.message(): String = when (this) {
     AssistantBanner.RunStopped -> "Остановлено"
     AssistantBanner.RunFailed -> "Не удалось завершить задачу"
+    AssistantBanner.LocalUnavailable -> "Выберите GGUF в настройках."
+    AssistantBanner.CloudOffline -> "Для Cloud требуется подключение к интернету."
     AssistantBanner.MissingApiKey -> "Сначала сохраните ключ OpenRouter"
 }
 

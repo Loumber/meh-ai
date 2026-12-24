@@ -25,8 +25,9 @@ import com.meh.ai.ui.theme.MehTheme
 @Composable
 internal fun RunBanner(
     banner: AssistantBanner,
-    retryPrompt: String?,
-    onRetry: (String) -> Unit,
+    canRetry: Boolean,
+    retryEnabled: Boolean,
+    onRetry: () -> Unit,
     onOpenSettings: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -44,7 +45,7 @@ internal fun RunBanner(
             color = colors.onErrorContainer,
             modifier = Modifier.weight(1f),
         )
-        BannerAction(banner = banner, retryPrompt = retryPrompt, onRetry = onRetry, onOpenSettings = onOpenSettings)
+        BannerAction(banner, canRetry, retryEnabled, onRetry, onOpenSettings)
         IconButton(onClick = onDismiss) {
             Icon(
                 imageVector = Icons.Outlined.Close,
@@ -58,20 +59,21 @@ internal fun RunBanner(
 @Composable
 private fun BannerAction(
     banner: AssistantBanner,
-    retryPrompt: String?,
-    onRetry: (String) -> Unit,
+    canRetry: Boolean,
+    retryEnabled: Boolean,
+    onRetry: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     when (banner) {
-        AssistantBanner.RunStopped, AssistantBanner.RunFailed -> {
-            if (!retryPrompt.isNullOrBlank()) {
-                TextButton(onClick = { onRetry(retryPrompt) }) {
+        AssistantBanner.RunStopped, AssistantBanner.RunFailed, AssistantBanner.CloudOffline -> {
+            if (canRetry) {
+                TextButton(onClick = onRetry, enabled = retryEnabled) {
                     Text("Повторить", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge)
                 }
             }
         }
 
-        AssistantBanner.MissingApiKey -> {
+        AssistantBanner.MissingApiKey, AssistantBanner.LocalUnavailable -> {
             TextButton(onClick = onOpenSettings) {
                 Text("Настройки", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge)
             }
